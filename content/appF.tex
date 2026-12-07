@@ -1,0 +1,89 @@
+% =====================================================================
+\section{Subsequent Research and Applications}\label{app:future}
+% =====================================================================
+\subsection{Selection method}
+We started from the three works identified in our preliminary study and searched arXiv for works that \emph{fine-tune, modify or directly evaluate} OpenVLA, focusing on reinforcement learning, sim-to-real transfer, active perception, bimanual and precise manipulation, and industrial use. Titles, authors, dates and venues were checked against arXiv metadata, the PDFs, or Crossref. Numbers were taken from the papers' own tables or abstracts. \Cref{tab:followup} summarises the selection, and peer-review status is stated for every entry. Results come from different benchmarks and protocols and are \emph{not} comparable across rows.
+
+\begin{table*}[!t]
+\centering\footnotesize
+\caption{Works that use, fine-tune or extend OpenVLA. Status verified on 7~Dec~2026. ``PR'' = peer-reviewed. Reported gains are the authors' own numbers on their own protocols.}\label{tab:followup}
+\renewcommand{\arraystretch}{1.12}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.1\textwidth}>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.255\textwidth}>{\raggedright\arraybackslash}p{0.145\textwidth}@{}}
+\toprule
+Work & Status & Use / modification of OpenVLA & Principal reported result & OpenVLA limit addressed\\\midrule
+OpenVLA-OFT~\cite{kim2025oft} & RSS 2025 (PR) & fine-tuning recipe: parallel decoding, chunking, continuous L1 head, FiLM (OFT+) & LIBERO 76.5$\to$97.1\,\%; 26$\times$ throughput; 25\,Hz bimanual ALOHA & latency, chunking, discretisation, inputs\\
+TraceVLA~\cite{zheng2025tracevla} & ICLR 2025 (PR) & fine-tunes OpenVLA on 150k trajectories with visual-trace prompts & ${+}10$\,\% SimplerEnv (137 configs); $3.5\times$ on 4 real WidowX tasks & temporal / spatial awareness\\
+ECoT~\cite{zawalski2024ecot} & CoRL 2024 (PR) & trains OpenVLA to emit grounded reasoning before actions & ${+}28$\pp\ over OpenVLA on generalisation tasks & reasoning, interpretability\\
+PA-RL~\cite{mark2024parl} & preprint & online actor-critic (Cal-QL) fine-tuning of OpenVLA & real robot 40$\to$70\,\% in 40\,min of online RL & imitation ceiling, reliability\\
+VLA-RL~\cite{lu2025vlarl} & preprint & PPO on OpenVLA-7B with a learned process reward model & LIBERO (40 tasks) 76.5$\to$81.0\,\% & imitation ceiling\\
+RL4VLA~\cite{liu2025rl4vla} & NeurIPS 2025 (PR) & PPO vs.\ GRPO/DPO vs.\ SFT on OpenVLA (ManiSkill) & RL improves semantic \& execution OOD generalisation over SFT & generalisation\\
+ReBot~\cite{fang2025rebot} & preprint & real-to-sim-to-real synthetic videos to fine-tune OpenVLA/Octo & OpenVLA ${+}21.8$\,\% (SimplerEnv in-domain), ${+}20$\,\% real Franka & data cost, sim-to-real\\
+ActiveAlign~\cite{geng2026activealign} & preprint & aligns VLA training data with active camera viewpoints; main results on $\pi_0$, trend confirmed on OpenVLA & LIBERO ${+}26$--40\pp\ for $\pi_0$/$\pi_{0.5}$ & occlusion, fixed viewpoint\\
+ET-VLA~\cite{li2025etvla} & preprint & synthetic continued pretraining for bimanual embodiments; OpenVLA as baseline & ${+}53.2$\,\% over OpenVLA on 6 real tasks & single-arm only\\
+Kr\"uger \textit{et al.}~\cite{kruger2026inspection} & Neural Process.\ Lett.\ 2026 (PR) & fine-tunes an open, manipulation-pretrained VLA for robotic feature-following inspection & trajectory quality competitive with a human operator (abstract) & industrial transfer, evaluation metrics\\
+DTR~\cite{sun2026dtr} & preprint & removes transformer blocks from VLAs incl.\ OpenVLA-OFT, then fine-tunes & half the LLM blocks removed: 95.0$\to$98.3\,\% (LIBERO) & computation\\
+Async control~\cite{osa2026async} & NeurIPS 2026 workshop & tracking-control layer for asynchronous OpenVLA-OFT inference & faster execution with preserved success (bimanual) & latency in execution\\
+LIBERO-Plus~\cite{fei2025liberoplus}, adversarial~\cite{wang2025adversarial} & preprint; ICCV 2025 (PR) & stress tests of OpenVLA(-OFT) & camera shift 76.5$\to$1.1\,\%; patches up to $-100$\,\% & reliability (diagnosis)\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{OpenVLA-OFT: optimising speed and success}
+\textbf{Problem.} OpenVLA fine-tuned with LoRA is too slow (3--5\,Hz) for 25--50\,Hz control, and it was unclear which fine-tuning design choices matter~\cite{kim2025oft}. \textbf{Method.} With the same OpenVLA checkpoint as base model, OFT studies three changes during fine-tuning (\cref{fig:timing}).
+(1)~\emph{Parallel decoding}: empty action embeddings are fed to the decoder and the causal mask is made bidirectional, so all action dimensions come out in one forward pass.
+(2)~\emph{Action chunking}: $K$ future actions are predicted at once ($K{=}8$ on LIBERO, 25 on ALOHA).
+(3)~\emph{Continuous actions with an L1 regression head} replace the 256-way classification. On ALOHA, OFT+ adds FiLM, $\hat F=(1+\gamma)\odot F+\beta$ with $\gamma,\beta$ computed from the language embedding, to the vision features, because otherwise the policy ignores the instruction.
+\textbf{Results} \evD. LIBERO average 76.5$\to$90.2\,\% (PD+AC), 95.3\,\% (+L1), 97.1\,\% with wrist camera and proprioception (\cref{fig:oft}). Throughput 4.2$\to$109.7\,Hz on an A100 for the third-person-only variant, 71.4\,Hz with the extra inputs. On ALOHA (four tasks, 20--300 demonstrations), OFT+ beats fine-tuned $\pi_0$ and RDT-1B and from-scratch ACT and Diffusion Policy by up to 15\pp\ average. Without FiLM, language following drops to chance (33\,\%). Removing OpenVLA's robot pretraining costs 5.2\pp.
+\textbf{Limits addressed:} autoregressive latency, absence of chunking, discretisation, single-view/no-proprioception interface, bimanual control. \textbf{Remaining limits:} the L1 head is unimodal (it cannot represent several valid actions), chunks are executed open-loop, the model is still 7.5B parameters (0.32\,s latency per chunk on ALOHA), and LIBERO is near saturation. \textbf{Significance} \evH: the same backbone becomes state of the art through output-side changes alone. This is the strongest evidence that OpenVLA's \emph{action interface}, not its representation, was the bottleneck.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/plot_oft.pdf}
+\caption{OpenVLA-OFT ablation on LIBERO (left) and action throughput on one A100 (right), plotted from~\cite{kim2025oft}, Tables~I--II. The largest single gain comes from parallel decoding with action chunking (Long: 53.7$\to$86.5\,\%). Note the configuration difference behind the two headline numbers: 97.1\,\% uses wrist camera and proprioception (71.4\,Hz), whereas the 26$\times$ speed-up (109.7\,Hz) refers to the third-person-only variant (95.3\,\%).}\label{fig:oft}
+\end{figure*}
+
+\subsection{TraceVLA: visual trace prompting}
+\textbf{Problem.} A single-frame VLA has no spatial-temporal context about its own motion. \textbf{Method.} CoTracker extracts the trajectories of ``active'' points (tracked on a $40\times40$ grid, then 5 points per step). They are drawn on the current image, and the model receives the original image and the overlaid image separated by a special token, plus a textual hint. A dropout of the trace makes the model robust when tracking fails. OpenVLA is fine-tuned on 150k trajectories (Bridge, Fractal and 120 own WidowX demonstrations); a 4B Phi-3-Vision variant is also trained~\evD~\cite{zheng2025tracevla}. \textbf{Results} \evD. ${+}10$\,\% over OpenVLA on SimplerEnv (137 configurations) and $3.5\times$ on four real WidowX tasks. Feeding 6 raw past frames instead \emph{reduces} performance by 6\,\%, and a text-only description of traces gives only ${+}2.4$\,\%. The overhead is ${\approx}300$ extra tokens and ${\approx}0.03$\,s of tracking per step (H100). \textbf{Limits addressed:} lack of temporal memory, spatial awareness. \textbf{Remaining:} the history is short and implicit; there is an external tracker dependency; it is still autoregressive and slow. \textbf{Significance} \evH: \emph{how} history is presented matters more than how much, since naive frame stacking is redundant input that distracts the model.
+
+\subsection{Embodied chain-of-thought (ECoT)}
+\textbf{Method.} OpenVLA is trained on Bridge to generate, before each action, a reasoning chain: task rephrasing, plan, sub-task, movement primitive, gripper position and object bounding boxes. The labels are produced automatically by pretrained detectors and VLMs~\cite{zawalski2024ecot}. \textbf{Results} \evD. ${+}28$\pp\ absolute over OpenVLA on challenging generalisation tasks without new robot data, and human corrections in natural language become possible. Tokens per step grow from 7 to ${\approx}350$; freezing the high-level reasoning for 5 steps or running it asynchronously gives ${+}24$--40\,\% speed-up. \textbf{Limits addressed:} generalisation, interpretability. \textbf{Remaining:} much slower inference; reasoning quality is bounded by the automatic labels.
+
+\subsection{Reinforcement-learning post-training}
+BC cannot exceed its demonstrations. Three works fine-tune OpenVLA with RL. \textbf{PA-RL}~\cite{mark2024parl} (preprint) samples several actions from the base policy, re-ranks and locally optimises them with a Cal-QL critic, and distils the improved actions back with a supervised loss. This makes actor-critic RL applicable to an autoregressive token policy, and OpenVLA improves from 40 to 70\,\% in 40\,min of real-world online RL~\evD. \textbf{VLA-RL}~\cite{lu2025vlarl} (preprint) applies PPO with a fine-tuned VLM as a dense process reward model, treating a trajectory as a multi-turn conversation; it raises OpenVLA-7B on 40 LIBERO tasks from 76.5 to 81.0\,\%. \textbf{RL4VLA}~\cite{liu2025rl4vla} (NeurIPS 2025) compares PPO, GRPO and DPO on OpenVLA in ManiSkill. RL improves \emph{semantic} and \emph{execution} out-of-distribution generalisation over SFT while keeping visual robustness similar, and PPO works best; a run takes ${\approx}42$\,h on one A100. \textbf{Remaining limits} \evH: rewards and resets are expensive on real hardware, exploration is unsafe without constraints, and most results are in simulation.
+
+\subsection{Sim-to-real, active perception and bimanual transfer}
+\textbf{ReBot}~\cite{fang2025rebot} replays real trajectories in simulation with new objects and composites the result onto inpainted real backgrounds. Fine-tuning OpenVLA on these videos gives ${+}21.8$\,\% in-domain and ${+}9.4$\,\% out-of-domain on SimplerEnv-WidowX, and ${+}20$\,\% on a real Franka~\evD. This addresses the data-cost and domain-gap issues seen in the LIBERO experiments. \textbf{ActiveAlign}~\cite{geng2026activealign} shows that simply moving the camera before acting hurts VLAs, because the first frame leaves the training distribution: $\pi_{0.5}$ drops from 46.3 to 11.5\,\%. Re-aligning demonstrations to the viewpoints chosen by an active-perception module restores and improves success. The main numbers are for $\pi_0$/$\pi_{0.5}$, and the authors report the same trend for OpenVLA. This is a direct consequence of OpenVLA-style single-view training. \textbf{Bimanual:} besides OFT+ on ALOHA, ET-VLA~\cite{li2025etvla} warms up a VLA on synthetic bimanual data and reports ${+}53.2$\,\% over OpenVLA on six real tasks (preprint).
+
+\subsection{Precision, efficiency and industrial applications}
+\textbf{Feature-following inspection.} Kr\"uger, Salem and Reischl~\cite{kruger2026inspection} (Neural Processing Letters 58(3):41, 2026; open access) study whether manipulation-pretrained VLAs transfer to \emph{inspection}: the robot must follow a feature accurately \emph{without altering the environment}. Their abstract reports~\evD:
+(i)~two inspection-specific metrics, a trajectory-based metric for rollouts and an action-level metric for monitoring fine-tuning;
+(ii)~fine-tuning of an open-source, manipulation-pretrained VLA on a simplified 2D feature-following task;
+(iii)~execution of complex feature-following trajectories on a real robot with performance competitive with a human operator; and
+(iv)~a limited scale that calls for further robustness and generalisation studies.
+\emph{Verification note:} we could access only the Crossref metadata and abstract; the full text could not be retrieved by our tools. The abstract does not name the model, but the reference list cites OpenVLA, Octo and $\pi_0$. Details stated in our preliminary draft (that the model is OpenVLA, that a cord was followed, and that 100 trajectories were used) could not be verified and must be checked in the full text before the presentation.
+\emph{Significance} \evH: this is one of the few peer-reviewed industrial studies. It changes the success criterion from binary task completion to \emph{trajectory accuracy}, which matches industrial acceptance testing better than robot-learning benchmarks.
+
+\textbf{Efficiency and deployment.} DTR~\cite{sun2026dtr} (preprint) finds that the language backbone of VLAs is highly redundant for standard manipulation. Removing half of OpenVLA-OFT's LLM blocks even improves LIBERO success (95.0$\to$98.3\,\%), whereas vision and action pathways tolerate removal poorly. The authors include real-robot industrial scenarios. This questions whether a 7B \emph{language} model is needed, and supports smaller, cheaper deployments. At the control level, Osa and Ota~\cite{osa2026async} turn asynchronous OpenVLA-OFT predictions into smooth target trajectories by formulating command generation as a tracking-control problem. This is a practical bridge between slow learned policies and industrial controllers.
+
+\textbf{Related successors (context).} Several later VLAs use OpenVLA as their main baseline and replace token-wise action decoding. $\pi_0$~\cite{black2025pi0} adds a flow-matching action expert that produces 50\,Hz action chunks. CogACT~\cite{li2024cogact} conditions a diffusion action transformer on VLM features and reports ${+}35$\,\% (simulation) and ${+}55$\,\% (real) over OpenVLA. FAST~\cite{pertsch2025fast} compresses action chunks with a discrete cosine transform before tokenisation. All three confirm that the \emph{action representation} was OpenVLA's weakest component.
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Which limitation of OpenVLA (\cref{tab:limits}) is addressed by which follow-up work.}\label{tab:matrix}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & \rotatebox{80}{OFT} & \rotatebox{80}{TraceVLA} & \rotatebox{80}{ECoT} & \rotatebox{80}{RL works} & \rotatebox{80}{ReBot} & \rotatebox{80}{ActiveAlign} & \rotatebox{80}{Inspection}\\\midrule
+Latency / AR decoding & \checkmark & & & & & & \\
+Chunking / smoothness & \checkmark & & & & & & \\
+Single view, no proprio. & \checkmark & & & & & \checkmark & \\
+Temporal context & & \checkmark & \checkmark & & & & \\
+Generalisation & & \checkmark & \checkmark & \checkmark & \checkmark & & \\
+Reliability (beyond BC) & & & & \checkmark & & & \\
+Data cost / sim-to-real & & & & & \checkmark & & \\
+Industrial evaluation & & & & & & & \checkmark\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\takeaway{Subsequent work kept OpenVLA's backbone and changed its interface: how actions are produced (parallel, chunked, continuous), what the model sees (traces, multiple views, aligned viewpoints) and how it is trained after imitation (RL). The largest gains came from the action side, which confirms the critique of \cref{app:crit}. Industrial evidence is still scarce and small-scale.}

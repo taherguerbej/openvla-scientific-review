@@ -1,0 +1,18 @@
+# LaTeX build artefacts
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.run.xml
+*.synctex.gz
+*-SAVE-ERROR
+main.pdf
+# Python
+__pycache__/
+# Local-only: preliminary backup and archives (sources are tracked directly)
+backup_*/
+*.zip

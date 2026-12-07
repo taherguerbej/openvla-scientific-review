@@ -1,0 +1,83 @@
+% =====================================================================
+\section{Computational Efficiency}\label{app:eff}
+% =====================================================================
+\noindent\textbf{Important scope note} \evD. The LoRA (Sec.~5.3) and quantisation (Sec.~5.4) experiments of~\cite{kim2024openvla} use a \emph{simplified OpenVLA variant}: a SigLIP-only vision backbone, pretrained on the smaller Octo OpenX mixture (footnote~4 of the paper). They are not run on the released DINOv2+SigLIP model trained on 970k episodes. Strictly, the efficiency conclusions are demonstrated for that variant and extrapolated to the full model.
+
+\subsection{Memory requirements: where the numbers come from}
+A parameter stored in bfloat16 takes 2 bytes, in int8 1 byte and in int4 half a byte. \Cref{tab:memory} compares these lower bounds with the measured values \evC. The measured overhead of ${\approx}2.4$--$3.4$\,GB covers the CUDA context, activations, the KV cache, quantisation scales and any layers kept in higher precision. The paper does not detail these components.
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Inference memory: weights-only lower bound (our arithmetic \evC, 7.19B parameters of the simplified variant, from its trainable-parameter count in Table~1) vs.\ measured VRAM (\cite{kim2024openvla}, Table~2).}\label{tab:memory}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Precision & Bytes/param & Weights (GB) & Measured (GB)\\\midrule
+bfloat16 & 2 & 14.4 & 16.8\\
+int8 & 1 & 7.2 & 10.2\\
+int4 & 0.5 & 3.6 & 7.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+For training, full fine-tuning with Adam in mixed precision stores weights, gradients, two optimiser moments and fp32 master weights, roughly 16\,bytes per parameter. For 7.19B parameters this gives ${\approx}115$\,GB \emph{before} activations \evC. This is consistent with the measured 163.3\,GB at batch 16, sharded over two 80\,GB GPUs with FSDP~\evD.
+
+\subsection{LoRA: mathematics and parameter count}
+LoRA~\cite{hu2022lora} freezes a pretrained weight $W_0\in\mathbb{R}^{d_{\text{out}}\times d_{\text{in}}}$ and learns a low-rank update:
+\begin{equation}
+W=W_0+\tfrac{\alpha}{r}\,BA,\qquad B\in\mathbb{R}^{d_{\text{out}}\times r},\;A\in\mathbb{R}^{r\times d_{\text{in}}},\label{eq:lora}
+\end{equation}
+which adds $r(d_{\text{in}}+d_{\text{out}})$ trainable parameters per linear layer. $B$ is initialised to zero, so training starts exactly from the pretrained policy. OpenVLA applies LoRA to \emph{all} linear layers, including the vision encoder~\evD.
+
+\textbf{Sanity check} \evC. With $r{=}32$, one Llama~2 layer (four $4096{\times}4096$ attention projections, three $4096{\leftrightarrow}11008$ MLP projections) gains $32[4\cdot8192+3\cdot15104]=2.50$M parameters, so 32 layers give 80.0M. The SO400M encoder (27 layers, width 1152, MLP 4304) gains 17.4M, and projector and output head add ${\approx}1.6$M, for a total of ${\approx}99$M. This is consistent with the reported 97.6M (1.36\,\% of 7{,}188M); the small difference depends on which layers are counted. Doubling $r$ doubles the count exactly (195.2M for $r{=}64$), as \cref{eq:lora} predicts.
+
+\textbf{Why LoRA matches full fine-tuning here} \evH. The adaptation needed for a new robot set-up is low-dimensional relative to the 7B model: new camera viewpoint statistics, action normalisation and a few new skills. The frozen-vision (47.0\,\%) and last-layer (30.3\,\%) results show that what must adapt is \emph{distributed}, in particular inside the vision encoder. LoRA adapts every layer a little, which suits this better than adapting a few layers fully.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.92\textwidth]{figures/plot_peft.pdf}
+\caption{Fine-tuning strategies, plotted from \cite{kim2024openvla}, Table~1 (33 rollouts per method on two Franka-Tabletop tasks, SigLIP-only variant). LoRA reaches full fine-tuning success with 1.4\,\% of the trainable parameters, but the \emph{memory} saving is only $163\to60$\,GB because the frozen 7B weights and activations must still be held. Note the error bars: all methods except ``last layer'' and ``frozen vision'' overlap. With 33 rollouts, LoRA and full fine-tuning are statistically indistinguishable, not proven equal.}\label{fig:peft}
+\end{figure*}
+
+\textbf{Compute.} Full fine-tuning: 8 A100s for 5--15\,h per task. LoRA: one A100 for 10--15\,h, an 8$\times$ compute reduction~\evD. The LoRA training memory of 59.7\,GB still exceeds a 24\,GB consumer GPU. Fitting on consumer cards requires combining LoRA with quantised base weights (QLoRA-style~\cite{dettmers2023qlora}) or smaller batches. The paper's ``consumer GPU'' claim is supported for \emph{inference} with int4 (7\,GB) but not demonstrated for training at batch 16 \evC.
+
+\subsection{Quantisation, throughput and control frequency}
+Quantised inference loads the weights in 8 or 4 bits~\cite{dettmers2023qlora}. \evD: int4 keeps bfloat16-level success at less than half the memory, while int8 loses 13\pp. Int8 is \emph{slower} than bf16 on most GPUs because of the extra quantisation operations. Int4's reduced memory traffic compensates, making it faster than int8, but in the measurements it is not faster than bf16 (\cref{fig:throughput}): quantisation buys memory, not speed. On the A5000 used for the Bridge tests, int8 ran at 1.2\,Hz and int4 at 3\,Hz, whereas the Bridge data were collected with a 5\,Hz non-blocking controller.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/throughput.pdf}
+\caption{Inference speed (actions/s) of OpenVLA by GPU and precision; $\spadesuit$: sharded over two GPUs. Reproduced from~\cite{kim2024openvla}, Fig.~6. Our reading of the bars \evC\ (values approximate): int8 is slower than bf16 on the A5000, A100 and RTX\,4090, similar on the 1080\,Ti, faster on the 2080\,Ti (where bf16 must be sharded) and not reported on the H100. Int4 is \emph{not} faster than bf16 on any GPU where bf16 fits on one card; it is faster than int8. Even bf16 on the A5000 (${\approx}3.4$\,Hz) runs below the 5\,Hz data-collection rate.}\label{fig:throughput}
+\end{figure}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.86\linewidth]{figures/plot_quantization.pdf}
+\caption{Same 8 Bridge tasks, two control modes (plotted from~\cite{kim2024openvla}, Tables~2/5 and~11). With non-blocking control, slow int8 inference loses 13\pp. With blocking control (each action completes before the next query), all precisions overlap and int8 is nominally best. The two bars of each pair come from separate evaluation campaigns, so per-task numbers differ (e.g.\ bf16 ``Put Carrot on Plate'': 6/10 vs.\ 10/10).}\label{fig:quant}
+\end{figure}
+
+\subsection{Why latency changes success: a control view}
+OpenVLA's actions are \emph{relative} end-effector displacements learnt from data recorded at a fixed period $T_{\text{data}}$ (0.2\,s for Bridge). With a \emph{non-blocking} controller, the commanded displacement $\Delta x_t$ is tracked while the next action is being computed, and the next command arrives after the inference latency $T_{\text{inf}}$ \evH:
+\begin{equation}
+v_{\text{eff}}\approx\frac{\Delta x_t}{\max(T_{\text{inf}},\,T_{\text{ctrl}})},\qquad \text{observation age}\approx T_{\text{inf}}.\label{eq:latency}
+\end{equation}
+If $T_{\text{inf}}\gg T_{\text{data}}$ (int8: $1/1.2\approx0.83$\,s vs.\ $0.2$\,s), the robot moves slower and in jerks, pauses between commands, and acts on observations that are up to 0.8\,s old. The closed-loop dynamics no longer match those in the demonstrations. Blocking control equalises the dynamics for all precisions, and success then recovers (\cref{fig:quant}). This is the paper's own causal test (Appendix~D.4); the offline token accuracy of int8 also matched bf16~\evD. The lesson is general \evH: \emph{for a learned policy, inference latency is part of the plant}. A VLA must be evaluated at the control rate used to collect its data, or retrained or fine-tuned for the deployment rate.
+
+\begin{figure}[b]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[font=\scriptsize, x=10mm, y=5mm]
+\node[anchor=west] at (0,3.45) {\textbf{OpenVLA}: 7 sequential decoder passes (orange) $\to$ one action, executed (grey)};
+\foreach \s/\lab in {0/$a_t$, 2.9/$a_{t+1}$, 5.8/$a_{t+2}$}{
+  \foreach \k in {0,...,6}{\fill[cOrange!75] (\s+0.2*\k,2.2) rectangle ++(0.17,0.8);}
+  \fill[cGrey!45] (\s+1.42,2.2) rectangle ++(1.4,0.8); \node at (\s+2.12,2.6) {\lab};}
+\node[anchor=west] at (0,1.25) {\textbf{OpenVLA-OFT}: 1 parallel pass (blue) $\to$ chunk of $K{=}8$ actions, then re-query};
+\fill[cBlue!75] (0,0) rectangle ++(0.3,0.8);
+\foreach \k in {0,...,7}{\fill[cGrey!45] (0.35+0.95*\k,0) rectangle ++(0.9,0.8); \node at (0.8+0.95*\k,0.4) {$a_{t+\k}$};}
+\fill[cBlue!75] (7.95,0) rectangle ++(0.3,0.8);
+\draw[-{Latex[length=1.5mm]}] (0,-0.4) -- (8.6,-0.4) node[right]{$t$};
+\end{tikzpicture}}
+\caption{Schematic timing (not to scale) \evH: OpenVLA needs 7 sequential decoder passes for every single action, whereas OpenVLA-OFT~\cite{kim2025oft} predicts a chunk of $K$ actions in one pass and executes them before re-querying. Measured throughput on an A100: 4.2 vs.\ 109.7 actions/s.}\label{fig:timing}
+\end{figure}
+
+\takeaway{LoRA and int4 make OpenVLA \emph{accessible}, not \emph{fast}: neither removes the 7 sequential decoding passes. The int8 result is the most instructive experiment in the paper. A policy whose offline predictions are equally accurate loses 13\pp\ purely because it is slower, showing that inference frequency is a first-order robotics variable.}

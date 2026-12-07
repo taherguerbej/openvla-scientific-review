@@ -1,0 +1,16 @@
+% =====================================================================
+%  OpenVLA -- A Critical Scientific Review (SIGMA Clermont, AIR course)
+%  Page 1  : self-contained one-page scientific summary
+%  Pages 2+: Appendices A--F (detailed analysis)
+%  Build   : see README.md  (latexmk / build.sh)
+%  Define \SUMMARYONLY before \input{main} to build only page 1.
+% =====================================================================
+\documentclass[10pt,conference,a4paper]{IEEEtran}
+\input{preamble}
+\begin{document}
+\input{content/page1}
+\ifdefined\SUMMARYONLY\else
+  \clearpage
+  \input{content/appendices}
+\fi
+\end{document}

@@ -1,0 +1,46 @@
+% =====================================================================
+% PAGE 1 -- one-page scientific summary (must stay on exactly one page)
+% Citations made while \mainpagetrue are listed in the page-1 references.
+% =====================================================================
+\mainpagetrue
+\hypersetup{pdftitle={OpenVLA: An Open-Source Vision-Language-Action Model -- A Critical Scientific Review},pdfauthor={Robotics and Mechatronics Engineering, SIGMA Clermont}}
+\twocolumn[{\centering\vspace*{-6pt}
+ {\fontsize{19}{22}\selectfont OpenVLA: An Open-Source Vision-Language-Action Model\par}\vspace{2pt}
+ {\fontsize{11.5}{13}\selectfont A Critical Scientific Review\par}\vspace{5pt}
+ {\fontsize{10}{12}\selectfont Robotics and Mechatronics Engineering --- SIGMA Clermont\par}\vspace{1pt}
+ {\fontsize{8}{10}\selectfont\itshape Sensors and Robotic Applications (AIR) $\cdot$ Review of M.\,J.\ Kim \textit{et al.}, CoRL 2024~\cite{kim2024openvla} $\cdot$ Detailed evidence in Appendices A--F\ifdefined\SUMMARYONLY\ of the complete review\fi\par}
+ \vspace{8pt}}]
+\fontsize{9.7}{11.4}\selectfont\compactsections
+
+\begin{abstract}
+OpenVLA turns a 7B vision-language model into a multi-robot policy that emits discretised actions as tokens. Verified against the full paper, its gains stem mainly from robot-data scale rather than architecture; latency, single-frame perception and reliability are its key limits.
+\end{abstract}
+\begin{IEEEkeywords}
+Vision-language-action models, imitation learning, robot foundation models, LoRA, quantisation.
+\end{IEEEkeywords}
+
+\section{Research Problem and Motivation}
+Policies trained on narrow robot data fail under new objects, scenes and instructions, while Internet-pretrained vision-language models (VLMs) generalise well; robot datasets hold only $10^5$--$10^6$ episodes. Vision-language-action models (VLAs) such as RT-2-X~\cite{brohan2023rt2} transfer these priors by fine-tuning a VLM to output actions, but were closed and lacked a fine-tuning recipe for commodity GPUs. OpenVLA asks whether an \emph{open} 7B VLA trained on curated Open X-Embodiment (OpenX) data can (i)~control several robots out of the box, (ii)~initialise data-efficient fine-tuning, and (iii)~be adapted and served on consumer hardware.
+
+\section{Neural Network Architecture}
+OpenVLA reuses the Prismatic-7B VLM~\cite{karamcheti2024prismatic}. One $224{\times}224$ RGB image passes through DINOv2 (self-supervised, spatial features) and SigLIP (image-text contrastive, semantic features). Their 256 patch features are concatenated channel-wise and a 2-layer MLP projects them into the Llama~2-7B embedding space ahead of the prompt ``What action should the robot take to \{task\}?''. The LLM then decodes \emph{autoregressively} seven tokens ($\Delta x$, $\Delta\theta$, gripper), each one of 256 bins written over the 256 least-used Llama tokens. They are de-tokenised to bin centres and executed; $a_t{=}\pi_\theta(I_t,l)$ is re-queried each step: closed-loop but \emph{memoryless} (no history, no proprioception) (\appref{app:arch}{A}).
+
+\section{Training Methodology}
+Training is behaviour cloning without reward: the next-token loss $\mathcal{L}(\theta){=}{-}\textstyle\sum_{j=1}^{7}\log p_\theta(c_j|I_t,l,c_{<j})$ is applied to expert action tokens only. Bins split each dimension uniformly between its 1st and 99th percentiles, which clips outliers. The 970k trajectories come from OpenX (${>}70$ datasets): single-arm end-effector data with a third-person camera, re-weighted with Octo's mixture~\cite{octo2024}. DROID was dropped for the last third of training; Bridge's all-zero first actions were removed. Bridge pilots chose Prismatic over LLaVA (${\approx}{+}10$\pp), $224$ over $384$\,px (equal success, $3\times$ cheaper), a \emph{trainable} vision encoder, 27 epochs (until token accuracy exceeded 95\,\%) and a fixed learning rate of $2{\times}10^{-5}$. Final run: batch 2048, 64 A100 GPUs, 14 days (\appref{app:train}{B}).
+
+\section{Experimental Results and Comparison}
+\emph{Out of the box} (29 tasks, 230 A/B rollouts per policy), OpenVLA pools 74.3\,\% vs.\ 57.8\,\% for RT-2-X (55B): ${+}16.5$\pp\ with $7\times$ fewer parameters. On WidowX it reaches $70.6{\pm}3.2$ vs.\ $50.6{\pm}3.5$\,\% (RT-1-X 18.5, Octo 20.0); on the Google robot, $85.0{\pm}4.6$ vs.\ $78.3{\pm}5.4$\,\% (overlapping errors). RT-2-X stays ahead on semantic generalisation (38.8 vs.\ 36.3\,\%). \emph{Fine-tuned} on 7 Franka tasks (10--150 demonstrations), OpenVLA averages 63.8\,\% vs.\ 43.4 for Diffusion Policy~\cite{chi2023diffusion}, 41.5 for Octo and 35.2 without robot pretraining. It is the only method ${\ge}50\,\%$ on every task, although Diffusion Policy wins the narrow single-instruction tasks. On LIBERO: 76.5 vs.\ 75.1 (Octo) and 72.4\,\%. LoRA ($r{=}32$, 1.4\,\% of the weights) matches full fine-tuning ($68.2$ vs.\ $69.7$\,\%). Int4 inference keeps success ($71.9$ vs.\ $71.3$\,\%) at 7.0 instead of 16.8\,GB, whereas int8 drops to 58.1\,\% because it runs at only 1.2\,Hz (\appref{app:results}{C}, \appref{app:eff}{D}).
+
+\section{Critical Analysis and Limitations}
+\emph{Attribution.} The RT-2-X comparison contrasts whole pipelines: $2.8\times$ more robot data (970k vs.\ 350k), cleaned Bridge data (RT-2-X needed a ``second-most-likely action'' workaround) and a different encoder, so architecture is not isolated. In the controlled 8-task ablation, OpenX data adds $+30.7$\pp\ ($45.6{\to}76.3$\,\%), whereas DINOv2 fusion adds only $+5.0$\pp\ ($40.6{\to}45.6$), within ${\approx}1$ standard error and with mixed per-task signs. \emph{Data diversity, not visual fusion, is the demonstrated driver.} \emph{Evidence}: 5--10 trials per task, partial credit, and a fine-tuning average that double-weights the DROID task (our reconstruction). LoRA/quantisation used a \emph{simplified} SigLIP-only variant on a smaller mixture. \emph{Structure}: one third-person frame without history or proprioception makes the problem partially observable. Seven sequential decoding passes give ${\approx}6$\,Hz on an RTX\,4090 without action chunking, versus 25--50\,Hz for bimanual control, and Diffusion Policy is smoother on dexterous tasks. Latency alters closed-loop dynamics: int8 recovers to 74.4\,\% under blocking control. Success remains ${<}90\,\%$, and on LIBERO a camera shift drops OpenVLA from 76.5 to 1.1\,\%~\cite{fei2025liberoplus}. With no safety guarantee, industrial use needs a certified safety layer (\appref{app:crit}{E}).
+
+\section{Subsequent Research and Applications}
+OpenVLA-OFT~\cite{kim2025oft} replaces autoregression with parallel decoding of 8-step chunks and continuous L1 regression. LIBERO success rises from 76.5 to 95.3\,\% (97.1\,\% with wrist camera and proprioception), throughput rises $26\times$, and with FiLM it achieves 25\,Hz bimanual ALOHA control. TraceVLA~\cite{zheng2025tracevla} overlays point-track history on the image (${+}10$\,\% SimplerEnv, $3.5\times$ on real WidowX), whereas stacking six raw past frames \emph{lowered} success. Embodied chain-of-thought~\cite{zawalski2024ecot} adds grounded reasoning (${+}28$\pp) but needs ${\sim}350$ tokens per step. Real-world RL lifts OpenVLA from 40 to 70\,\% in 40\,min~\cite{mark2024parl}. Kr\"uger \textit{et al.}~\cite{kruger2026inspection} adapt a manipulation-pretrained open VLA to industrial feature-following inspection, competitive with a human operator (\appref{app:future}{F}).
+
+\section{Conclusion}
+OpenVLA is an open, reproducible, fine-tunable VLA baseline whose evidence supports \emph{robot-data scale} and \emph{adaptability} more than architecture; reliable, fast, safety-critical control remains open.
+
+{\compactbibtrue\AtNextBibliography{\fontsize{7}{7.8}\selectfont\setlength{\biblabelsep}{3pt}\setlength{\bibitemsep}{0pt}}%
+ \printbibliography[category=mainpage,title={References}]\compactbibfalse}
+\mainpagefalse
+\normalsize

@@ -1,0 +1,138 @@
+% =====================================================================
+\section{Neural Network Architecture}\label{app:arch}
+% =====================================================================
+\noindent\textbf{Reading guide.} Throughout the appendices we tag statements by their evidential status: \evD\ = demonstrated in the cited source; \evC\ = our own calculation from published numbers or released files; \evH\ = hypothesis or engineering interpretation (ours unless attributed). Figures reproduced from~\cite{kim2024openvla} are vector crops of the arXiv~v3 PDF; all other plots are regenerated from the source tables by \texttt{scripts/make\_plots.py}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.66\textwidth]{figures/overview.pdf}\hfill
+\begin{minipage}[b]{0.32\textwidth}\small
+\caption{OpenVLA in one picture: a VLM (Llama~2-7B + ViT encoders) is fine-tuned on 970k robot episodes and used as a closed-loop policy on several robots; checkpoints, data pipeline and code are open. Reproduced from~\cite{kim2024openvla}, Fig.~1.}\label{fig:overview}
+\end{minipage}
+\end{figure*}
+
+\subsection{From a vision-language model to a VLA}
+A visually-conditioned language model maps an image and a text prompt to text. Modern open VLMs converged on the \emph{patch-as-token} design: a vision transformer (ViT) cuts the image into patches, each patch embedding is projected into the LLM's input space and treated like a word token~\cite{karamcheti2024prismatic}. OpenVLA keeps this design unchanged and only changes the \emph{output vocabulary}, so that some ``words'' are robot actions. This is the key engineering idea inherited from RT-2~\cite{brohan2023rt2}: no new action head, no new loss, no new training infrastructure. The lineage is
+\begin{center}\small
+DINOv2~\cite{oquab2024dinov2} + SigLIP~\cite{zhai2023siglip} + Llama~2~\cite{touvron2023llama2}\\[1pt]
+\scriptsize(Internet pretraining; data not public)\\[1pt]\small
+$\downarrow$ LLaVA-1.5 mixture (${\approx}1$M samples)\\
+Prismatic-7B~\cite{karamcheti2024prismatic}\\
+$\downarrow$ 970k robot episodes\\
+OpenVLA~\cite{kim2024openvla}
+\end{center}
+The three pretrained parts play complementary roles~\evD~\cite{kim2024openvla,karamcheti2024prismatic}:
+\begin{itemize}
+\item \textbf{DINOv2} (self-supervised, no text): local geometric and spatial features; Prismatic showed it helps spatial reasoning.
+\item \textbf{SigLIP} (image-text contrastive with a sigmoid loss): features already aligned with language semantics (object categories, attributes).
+\item \textbf{Llama~2-7B}: the autoregressive decoder that fuses vision tokens and instruction and now emits actions.
+\end{itemize}
+
+\subsection{Visual feature fusion}
+Let $I_t\in\mathbb{R}^{224\times224\times3}$. With patch size 14, each encoder returns $N{=}(224/14)^2{=}256$ patch embeddings. The released configuration~\cite{openvlacode} names the encoders \texttt{vit\_large\_patch14\_reg4\_dinov2} and \texttt{vit\_so400m\_patch14\_siglip\_224}, i.e.\ widths 1024 and 1152 (standard ViT-L and SO400M widths). Fusion is a channel-wise concatenation followed by a GELU MLP projector:
+\begin{align}
+Z_D&=f_{\text{DINO}}(I_t)\in\mathbb{R}^{256\times1024},\quad Z_S=f_{\text{SigLIP}}(I_t)\in\mathbb{R}^{256\times1152},\nonumber\\
+Z&=[Z_D\,\|\,Z_S]\in\mathbb{R}^{256\times2176},\nonumber\\
+H_v&=\mathrm{MLP}_\phi(Z)\in\mathbb{R}^{256\times4096}. \label{eq:fusion}
+\end{align}
+Patch $i$ of both encoders sees the same image region, so concatenation is a per-location ``early fusion'' with no cross-attention; all interaction between visual features and language happens inside Llama~2's self-attention. The input sequence is $[H_v;\,E(\text{prompt})]$, where the prompt is ``\textit{What action should the robot take to \{task\}?}''.
+
+\begin{figure*}[!t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[font=\small,
+  box/.style={draw=cInk!70, rounded corners=2pt, align=center, inner sep=3pt, minimum height=9mm, fill=white},
+  enc/.style={box, fill=cBlue!10, minimum width=30mm},
+  llm/.style={box, fill=cOrange!12, minimum width=31mm, minimum height=15mm},
+  arr/.style={-{Latex[length=2mm]}, draw=cInk!70}, lab/.style={font=\scriptsize, text=cInk!85}]
+\node[box, minimum width=19mm, minimum height=14mm] (img) at (0,0) {RGB image $I_t$\\$224{\times}224{\times}3$};
+\node[enc] (dino) at (3.5,0.8) {DINOv2 ViT-L/14};
+\node[enc] (sig) at (3.5,-0.8) {SigLIP SO400M/14};
+\node[box] (cat) at (7.0,0) {concat.\\$256{\times}2176$};
+\node[box] (mlp) at (9.1,0) {2-layer\\GELU MLP};
+\node[llm] (llm) at (13.4,-0.45) {Llama~2-7B\\causal decoder\\32 layers, $d{=}4096$};
+\node[box, fill=cGrey!12] (tok) at (8.4,-2.3) {Llama tokenizer: ``What action should\\the robot take to \{task\}?''};
+\node[box, fill=cAqua!12] (head) at (17.3,-0.45) {LM head:\\argmax over the\\256 action tokens};
+\node[box] (detok) at (20.1,-0.45) {de-tokenise:\\bin centre,\\un-normalise};
+\node[box, fill=cGrey!12] (ctrl) at (22.6,-0.45) {robot\\controller\\5--15\,Hz};
+\draw[arr] (img.east) -- ++(4mm,0) |- (dino.west);
+\draw[arr] (img.east) -- ++(4mm,0) |- (sig.west);
+\draw[arr] (dino.east) -- ++(4mm,0) |- (cat.west);
+\draw[arr] (sig.east) -- ++(4mm,0) |- (cat.west);
+\node[lab, anchor=south east] at (dino.north east) {$256{\times}1024$};
+\node[lab, anchor=north east] at (sig.south east) {$256{\times}1152$};
+\draw[arr] (cat) -- (mlp);
+\draw[arr] (mlp.east) -- node[lab, above]{$H_v\in\mathbb{R}^{256\times4096}$} (mlp.east -| llm.west);
+\draw[arr] (tok.east) -| node[lab, pos=0.75, right]{text tokens} ([xshift=-7mm]llm.south);
+\draw[arr] (llm) -- node[lab, above]{logits} (head);
+\draw[arr] (head) -- node[lab, above]{$c_{1:7}$} (detok);
+\draw[arr] (detok) -- node[lab, above]{$a_t$} (ctrl);
+\draw[arr, dashed] (head.south) -- ++(0,-1.25) -| node[lab, pos=0.25, below]{append $c_j$ and repeat: 7 sequential passes} ([xshift=7mm]llm.south);
+\draw[arr, dashed] (ctrl.north) -- ++(0,1.95) -| node[lab, pos=0.25, above]{next observation $I_{t+1}$ (closed loop, no memory of $I_{<t+1}$)} (img.north);
+\end{tikzpicture}}
+\caption{Forward pass of OpenVLA with tensor shapes. Shapes follow from the released configuration~\cite{openvlacode} and standard ViT-L (1024) / SO400M (1152) / Llama~2-7B (4096) widths; the component layout follows~\cite{kim2024openvla}, Fig.~2 (reproduced in \cref{fig:arch}). The two dashed loops are the two sources of latency discussed in \cref{app:eff}: seven sequential decoder passes per action and one model query per control step.}\label{fig:tensorflow}
+\end{figure*}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/architecture.pdf}
+\caption{Original architecture figure: (1) fused DINOv2--SigLIP encoder, (2) MLP projector, (3) Llama~2-7B backbone; the action de-tokenizer maps output tokens to a 7-D action. Reproduced from~\cite{kim2024openvla}, Fig.~2.}\label{fig:arch}
+\end{figure}
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Model components of the released \texttt{openvla-7b} checkpoint. Sources: \cite{kim2024openvla}, Sec.~3.1; \cite{openvlacode} (\texttt{config.json}).}\label{tab:components}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.58\linewidth}@{}}
+\toprule
+Component & Specification \\\midrule
+Vision encoders & DINOv2 ViT-L/14 (with registers) $\|$ SigLIP SO400M/14, 224\,px, ${\approx}600$M params in total \\
+Projector & 2-layer MLP with GELU (\texttt{fused-gelu-mlp}); no separate alignment stage (\texttt{no-align}) \\
+Language model & Llama~2-7B, vocabulary padded to 32\,064 \\
+Total size & 7B nominal; 7.5B incl.\ encoders~\cite{kim2025oft} \\
+Action space & 7-D: $\Delta$position (3), $\Delta$orientation (3), gripper (1) \\
+Action vocabulary & 256 bins per dimension, mapped to the last 256 tokens \\
+Observation & one third-person RGB image + instruction \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Action tokenisation}\label{app:tokenisation}
+For each training dataset and each action dimension $d$, let $q^{(d)}_{0.01}$ and $q^{(d)}_{0.99}$ be its 1st and 99th percentiles. An action value is normalised and clipped,
+\begin{equation}
+\tilde a^{(d)}=\operatorname{clip}\!\Big(2\,\frac{a^{(d)}-q^{(d)}_{0.01}}{q^{(d)}_{0.99}-q^{(d)}_{0.01}}-1,\;-1,\;1\Big),\label{eq:norm}
+\end{equation}
+and assigned to one of $K{=}256$ uniform bins, $c_d=\mathrm{bin}(\tilde a^{(d)})\in\{0,\dots,255\}$. The bin index is written to token id $V-c_d$ in the Llama vocabulary, overwriting the 256 least-used tokens (Llama only reserves 100 special tokens)~\evD~\cite{kim2024openvla}. At inference the inverse maps a token to its bin centre and un-normalises it with the statistics of the \emph{target} dataset. This is why the user must pass an \texttt{unnorm\_key} (e.g.\ \texttt{bridge\_orig}) when querying the released model. Per-dimension percentile bounds, instead of RT-2's min--max bounds, keep rare outliers from inflating the bin width.
+
+\textbf{Implementation detail} \evC. In the released tokenizer~\cite{openvlacode}, the 256 values of \texttt{np.linspace(-1,1,256)} are bin \emph{edges}, so there are 255 intervals of width $2/255$ in normalised units, and the extreme index is folded into the last bin. This does not change any conclusion, but it is the precise answer to ``how many bins?''.
+
+\textbf{Resolution in physical units} \evC. Combining \cref{eq:norm} with the released Bridge statistics gives the bin widths in \cref{tab:bins}. For BridgeData~V2 a translation bin is ${\approx}0.2$--$0.3$\,mm per control step, and the maximum quantisation error is half of that. For the RT-1 (Fractal) data it is ${\approx}1.2$--$1.8$\,mm. Because the policy is re-queried every step, quantisation errors are corrected by feedback rather than accumulated open-loop. We therefore \evH\ consider the 256-bin discretisation an unlikely primary cause of the imprecision reported for dexterous tasks (\cref{app:crit}). Low control rate, missing temporal context and per-step (unchunked) prediction are more plausible causes, which is consistent with what OFT later changed (\cref{app:future}). FAST~\cite{pertsch2025fast} makes a different point: \emph{per-timestep} binning becomes problematic for \emph{high-frequency} data, where consecutive tokens are highly correlated.
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Bin width $(q_{0.99}{-}q_{0.01})/255$ per action dimension, computed by us \evC\ from the normalisation statistics shipped with \texttt{openvla-7b}~\cite{openvlacode}. Units are those of the dataset (BridgeData V2: metres and radians per step).}\label{tab:bins}
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Dataset & $\Delta x$ & $\Delta y$ & $\Delta z$ & $\Delta$roll & $\Delta$pitch & $\Delta$yaw\\\midrule
+Bridge ($\times10^{-3}$) & 0.22 & 0.32 & 0.26 & 0.64 & 0.67 & 1.61\\
+Fractal ($\times10^{-3}$) & 1.58 & 1.17 & 1.77 & 3.69 & 3.03 & 3.47\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Autoregressive decoding and closed-loop execution}
+The policy factorises the joint action distribution with the chain rule,
+\begin{equation}
+p_\theta(a_t\mid I_t,l)=\prod_{j=1}^{7}p_\theta\big(c_j\mid H_v(I_t),\,l,\,c_{<j}\big),\label{eq:ar}
+\end{equation}
+and the reference implementation picks the most likely token at each of the 7 steps. Two consequences follow \evC:
+(i)~one action costs one full ``prefill'' pass over ${\approx}256$ visual and ${\approx}20$--30 text tokens plus six incremental decoding passes, so latency grows with the number of action dimensions (\cref{app:eff});
+(ii)~later dimensions are conditioned on earlier ones (e.g.\ the gripper token sees the chosen translation), which allows correlated, multimodal choices across dimensions but not across time.
+The executed loop is
+\[
+I_t \xrightarrow{\pi_\theta} a_t \xrightarrow{\text{controller}} \text{robot moves by }\Delta x_t,\Delta\theta_t \xrightarrow{\text{camera}} I_{t+1}.
+\]
+The state seen by the policy is only $(I_t,l)$. The policy is \emph{Markovian in the image}: it cannot know the gripper force, an occluded object or how long it has been trying. Partial observability is therefore a direct structural consequence of the architecture, not an incidental weakness \evH. The authors also release a remote inference server that streams actions to a robot without a local GPU~\evD~\cite{kim2024openvla}; this adds network latency to the loop.
+
+\takeaway{OpenVLA's architecture is deliberately unoriginal: the novelty is an open, well-engineered instantiation of the ``actions as tokens'' recipe on a fused DINOv2--SigLIP VLM. The design choices that matter later (single frame, per-step tokens, 7 sequential passes) are exactly those that subsequent work replaces.}

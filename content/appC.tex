@@ -1,0 +1,99 @@
+% =====================================================================
+\section{Experimental Results}\label{app:results}
+% =====================================================================
+\subsection{Protocol of the direct multi-robot evaluation}
+The paper asks three questions~\evD~\cite{kim2024openvla}: (1)~how OpenVLA compares to generalist policies out of the box on several robots, (2)~whether it fine-tunes efficiently to new setups, and (3)~whether LoRA and quantisation reduce compute without loss. All real-robot comparisons are \textbf{A/B evaluations}: the same tasks and the same sets of initial robot and object states for every method. This is the main strength of the protocol.
+
+\textbf{Platforms.} WidowX (BridgeData V2 sink, 17 tasks $\times$ 10 trials $=170$ rollouts) and the Google mobile manipulator of RT-1/RT-2 (12 tasks $\times$ 5 trials $=60$ rollouts). \textbf{Baselines.} RT-1-X (35M, from scratch on OpenX), Octo (93M, from scratch, open), RT-2-X (55B, closed VLA queried through an API). \textbf{Generalisation axes:} \emph{visual} (unseen backgrounds, distractors, object appearance), \emph{motion} (unseen positions/orientations), \emph{physical} (unseen sizes/shapes), \emph{semantic} (unseen objects, instructions, Internet concepts), plus \emph{language grounding} (same scene, different instruction). \textbf{Scoring:} success 1, failure 0, with \emph{partial credit} 0.5 in several WidowX tasks (e.g.\ reaching the correct object first).
+
+\textbf{Distribution shift} \evD. All Bridge evaluations contain some shift: the original sink set-up and objects could not be reproduced exactly. In 16 of 17 tasks the end-effector starts at a fixed pose above the sink, whereas \emph{all} Bridge demonstrations in that environment start directly above the target object. The authors note that this is why RT-1-X and Octo score lower than in their own papers. The suite is therefore harder than prior evaluations, and the absolute numbers are not comparable across papers \evH.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.74\textwidth]{figures/widowx.pdf}\hfill
+\begin{minipage}[b]{0.24\textwidth}\small
+\caption{WidowX (BridgeData~V2) results by generalisation category, mean $\pm$ SE over 170 rollouts per policy. OpenVLA leads in all categories except semantic generalisation, where RT-2-X (co-fine-tuned with Internet data) is slightly better. Reproduced from~\cite{kim2024openvla}, Fig.~3.}\label{fig:widowx}
+\end{minipage}
+\end{figure*}
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{WidowX success (\%) per category, recomputed by us \evC\ from the per-task successes of~\cite{kim2024openvla}, Table~4. Values match Fig.~3 exactly.}\label{tab:categories}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Category (tasks) & RT-1-X & Octo & RT-2-X & OpenVLA & $\Delta_{\text{OV}-\text{RT2}}$\\\midrule
+Visual (5) & 8.0 & 29.0 & 52.0 & \textbf{87.0} & $+35.0$\\
+Motion (2) & 25.0 & 7.5 & 55.0 & \textbf{60.0} & $+5.0$\\
+Physical (3) & 10.0 & 20.0 & 26.7 & \textbf{76.7} & $+50.0$\\
+Semantic (4) & 26.3 & 0.0 & \textbf{38.8} & 36.3 & $-2.5$\\
+Language (3) & 30.0 & 40.0 & 85.0 & \textbf{90.0} & $+5.0$\\\midrule
+All (17) & 18.5 & 20.0 & 50.6 & \textbf{70.6} & $+20.0$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Where does the 20-point WidowX gap come from?} \evC. From \cref{tab:categories}, the gap is concentrated in \emph{visual} (+35\pp) and \emph{physical} (+50\pp) generalisation, i.e.\ unseen distractors, backgrounds and object geometries. These are the factors most plausibly helped by Bridge cleaning and data diversity. Motion and language grounding are close, and semantic generalisation favours RT-2-X. Per task, the largest gaps are ``Put Cup from Counter into Sink'' (7 vs.\ 0/10), ``Put Carrot on Plate'' (8 vs.\ 1) and ``Lift AAA Battery'' (7 vs.\ 2). The authors attribute part of the Bridge gap to their no-op preprocessing (\cref{app:crit}); which tasks are affected is not reported.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.82\linewidth]{figures/google.pdf}
+\caption{Google robot results (60 rollouts per policy). In distribution: OpenVLA 88.0 vs.\ RT-2-X 72.0\,\%; out of distribution both reach 82.9\,\%. Reproduced from~\cite{kim2024openvla}, Fig.~4.}\label{fig:google}
+\end{figure}
+
+\subsection{How the headline ``+16.5\,\%'' is computed}
+The abstract's ``+16.5\,\% absolute across 29 tasks'' is a \emph{rollout-pooled} average over both robots \evC:
+\begin{align*}
+\text{OpenVLA}&=\tfrac{120.0+51}{170+60}=\tfrac{171}{230}=74.3\,\%,\\
+\text{RT-2-X}&=\tfrac{86.0+47}{230}=\tfrac{133}{230}=57.8\,\%,\quad\Delta=16.5\text{\pp}.
+\end{align*}
+Pooling weights WidowX (170 rollouts, the larger gap) about three times more than the Google robot (60 rollouts, statistically a tie). The unweighted mean of the two platform means gives $77.8$ vs.\ $64.5\,\%$, i.e.\ ${+}13.3$\pp. The improvement is real but platform-dependent. The headline should be read as ``large on WidowX, comparable on the Google robot'' \evH.
+
+\subsection{Data-efficient adaptation to new robots}
+\textbf{Set-ups.} Franka-Tabletop (5\,Hz, 6 tasks, 10--150 demonstrations each) and Franka-DROID (15\,Hz, ``wipe table'', 70 demonstrations), both evaluated in- and out-of-distribution. Franka is not among the pretraining embodiments of \cref{fig:mixture}, so this is genuine \emph{adaptation} to a new robot. \textbf{Methods.} Diffusion Policy~\cite{chi2023diffusion} from scratch with proprioception, 2-frame history and action chunking (T=8/16), and absolute Cartesian targets; Diffusion Policy (matched), with OpenVLA's single image, no proprioception and single relative actions; Octo fine-tuned; OpenVLA fine-tuned; and OpenVLA (scratch), which is Prismatic fine-tuned directly without OpenX pretraining. Fine-tuning was full (8 A100, 5--15\,h per task).
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=\textwidth]{figures/adaptation.pdf}
+\caption{Fine-tuning on seven Franka tasks. Diffusion Policy dominates narrow single-instruction tasks; pretrained generalists win multi-instruction tasks with distractors; OpenVLA has the best aggregate and is the only method at ${\ge}50\,\%$ on every task. Reproduced from~\cite{kim2024openvla}, Fig.~5.}\label{fig:adaptation}
+\end{figure*}
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Fine-tuning averages (\%) per set-up, from \cite{kim2024openvla}, Table~7, and the aggregate of Fig.~5. Last row: our recomputation \evC\ of the aggregate as a plain per-rollout mean.}\label{tab:finetune}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+ & DP & DP (m.) & Octo & OV (scr.) & OpenVLA\\\midrule
+Franka-Tabletop & 48.5 & 43.4 & 43.4 & 43.4 & \textbf{67.2}\\
+Franka-DROID & 35.0 & 26.7 & 38.3 & 21.7 & \textbf{58.3}\\
+Fig.~5 aggregate & 43.4 & 37.1 & 41.5 & 35.2 & \textbf{63.8}\\
+Per-rollout mean \evC & 45.3 & 39.5 & 42.2 & 38.4 & \textbf{65.1}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Reconstruction of the aggregate} \evC. The Fig.~5 averages are reproduced exactly by $(S_{\text{Tabletop}}+P_{\text{DROID}})/(99+60)$, where $S$ counts Tabletop successes and $P$ the DROID rubric \emph{points} (2 per trial). For OpenVLA, $(66.5+35)/159=63.8\,\%$. The 30 DROID trials therefore carry weight 60, twice that of a Tabletop trial. A plain per-rollout mean (last row of \cref{tab:finetune}) changes no ranking, so the conclusion is robust, but the aggregation rule is not stated in the paper.
+
+\textbf{Interpretation.} \evD: pretrained generalists win on diverse, language-conditioned tasks; Diffusion Policy wins on narrow ones (``Pour Corn into Pot'': DP 93.3 vs.\ OpenVLA 53.3\,\%). Octo is best on ``Cover object with towel'' (91.7 vs.\ 50.0\,\%), so no method dominates every task. \evC: OpenX pretraining adds $63.8-35.2=28.6$\pp\ in the fine-tuning regime, matching the $+30.7$\pp\ of the zero-shot ablation (\cref{app:crit}). \evH: DP (matched) loses 6.3\pp\ against full DP. Proprioception, history and chunking therefore help even a from-scratch policy, a hint of what OpenVLA itself is missing.
+
+\subsection{LIBERO simulation experiments}
+LIBERO~\cite{liu2023libero} has four suites of 10 tasks with 50 demonstrations each: \emph{Spatial} (same objects, different layouts), \emph{Object} (different objects), \emph{Goal} (different goals) and \emph{Long} (long-horizon). OpenVLA was fine-tuned with LoRA ($r{=}32$), one policy per suite~\evD. The preprocessing was substantial: images re-rendered at $256\times256$, no-op actions removed (``crucial'' to avoid freezing), images rotated by $180^\circ$, failed demonstrations removed (68/46/72/121 of 500), and only the third-person camera used, for fairness. Evaluation used 500 episodes per suite and 3 seeds (1{,}500 trials per number).
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{LIBERO success rate (\%, mean over 3 seeds $\times$ 500 trials; SE ${\le}1.3$). Source: \cite{kim2024openvla}, Table~12.}\label{tab:libero}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Method & Spatial & Object & Goal & Long & Avg.\\\midrule
+Diffusion Policy (scratch) & 78.3 & \textbf{92.5} & 68.3 & 50.5 & 72.4\\
+Octo (fine-tuned) & 78.9 & 85.7 & \textbf{84.6} & 51.1 & 75.1\\
+OpenVLA (LoRA) & \textbf{84.7} & 88.4 & 79.2 & \textbf{53.7} & \textbf{76.5}\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Reading} \evH. The margin over Octo (1.4\pp) is small. The authors attribute it to the sim-to-real domain gap, since pretraining used real data only~\evD. Two other factors deserve mention: all methods are weak on \emph{LIBERO-Long} (${\approx}50$--54\,\%), and the same single-frame, single-step policy later reaches 86.5\,\% on Long once chunked parallel decoding is added~\cite{kim2025oft}. This suggests that long-horizon failure is mostly an \emph{action-generation} limitation rather than a pretraining-domain one.
+
+\takeaway{The experimental design (A/B, matched initial states, three robots, simulation) is careful, but the sample sizes are small, partial credit is used and the aggregation rules differ between figures. The robust conclusions are the large WidowX gains, parity on the Google robot, and a clear advantage of OpenX pretraining for fine-tuning on diverse multi-instruction tasks.}

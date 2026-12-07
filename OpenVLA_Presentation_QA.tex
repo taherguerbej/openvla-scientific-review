@@ -1,0 +1,151 @@
+% =====================================================================
+%  Appendix G -- Presentation preparation (kept separate from the formal
+%  review). Build: latexmk -pdf OpenVLA_Presentation_QA.tex
+% =====================================================================
+\documentclass[10pt,a4paper]{article}
+\usepackage[a4paper,margin=1.8cm]{geometry}
+\input{preamble}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titlespacing*{\section}{0pt}{10pt}{4pt}
+\renewcommand{\thesection}{G.\arabic{section}}
+\newcounter{qn}
+\newcommand{\Q}[1]{\par\medskip\noindent\refstepcounter{qn}\textbf{Q\theqn.\ #1}\par\nopagebreak\smallskip}
+\newcommand{\A}{\noindent\textit{Answer.}\ }
+\setlength{\parindent}{0pt}
+\hypersetup{pdftitle={OpenVLA review -- Appendix G: presentation Q&A}}
+\begin{document}
+\begin{center}
+{\LARGE OpenVLA --- Appendix G: Presentation Preparation}\\[4pt]
+{\large Technical questions and scientifically accurate answers}\\[2pt]
+{\small Robotics and Mechatronics Engineering, SIGMA Clermont $\cdot$ companion to the \emph{Complete Scientific Review} (Appendices A--F)}
+\end{center}
+\vspace{2pt}
+\noindent\textbf{How to use.} Each answer is written to be said in 20--40 seconds and gives the number to quote and where the evidence is (App.~A--F of the review, or the original paper~\cite{kim2024openvla}). Tags: \evD\ shown in a paper, \evC\ our calculation, \evH\ our interpretation. When an answer is an interpretation, say so explicitly in the oral exam.
+
+\section{The 30-second pitch and the numbers to remember}
+\emph{``OpenVLA turns the Prismatic 7B vision-language model, built on DINOv2, SigLIP and Llama~2, into a robot policy by predicting 7 discretised action tokens from one image and an instruction. It is trained by behaviour cloning on 970k Open X-Embodiment trajectories. Out of the box it beats the 55B RT-2-X by 16.5 points over 29 tasks, it fine-tunes to new Franka tasks better than Diffusion Policy and Octo, and LoRA and 4-bit quantisation make it usable on smaller GPUs. Our critique: the gains come mainly from robot data rather than architecture, and the single-frame, token-by-token action interface makes it slow and brittle. That is exactly what OpenVLA-OFT later fixed.''}
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{@{}ll@{\qquad}ll@{}}
+\toprule
+Training data & 970k trajectories, ${>}70$ OpenX datasets & Compute & 64 A100 $\times$ 14 days (21.5k GPU-h)\\
+Model & 7B (7.5B with encoders) & Training & 27 epochs, batch 2048, LR $2{\times}10^{-5}$\\
+Action & 7 tokens $\times$ 256 bins (1st--99th pct.) & Inference & 15\,GB bf16, ${\approx}6$\,Hz RTX\,4090\\
+Zero-shot, 29 tasks & 74.3 vs.\ 57.8\,\% (RT-2-X): $+16.5$\pp & WidowX / Google & 70.6 vs.\ 50.6 / 85.0 vs.\ 78.3\,\%\\
+Fine-tune, 7 Franka tasks & 63.8 vs.\ 43.4 (DP), 41.5 (Octo) & No OpenX pretraining & 35.2\,\%\\
+LIBERO & 76.5 vs.\ 75.1 (Octo), 72.4 (DP) & OFT on LIBERO & 97.1\,\% (95.3 w/o extra inputs)\\
+LoRA $r{=}32$ & 68.2 vs.\ 69.7\,\% full, 1.4\,\% params & Int4 / int8 & 71.9\,\% @ 7\,GB / 58.1\,\% @ 1.2\,Hz\\
+Ablation (8 tasks) & OpenX $+30.7$\pp, DINOv2 $+5.0$\pp & Blocking control & int8 recovers to 74.4\,\%\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Research problem and motivation (criterion 1)}
+\Q{Why use a vision-language model for robot control at all?}
+\A Robot datasets are small ($10^5$--$10^6$ episodes) compared with Internet data, and policies trained only on them fail on new objects, scenes and instructions. A VLM already knows object categories, attributes and language. Fine-tuning it to output actions transfers this knowledge to control. The evidence is that Internet-pretrained VLAs (RT-2-X, OpenVLA) beat from-scratch generalists (RT-1-X, Octo) by large margins in the paper's evaluation \evD.
+
+\Q{What exactly is new in OpenVLA, given that RT-2 already existed?}
+\A Not the core idea, but (1)~an \emph{open} 7B VLA with released data pipeline, weights and code; (2)~a curated 970k-episode mixture and a fused DINOv2+SigLIP backbone; (3)~the first systematic study of \emph{fine-tuning} VLAs to new robots; (4)~the first demonstration of LoRA and quantisation for VLAs. Its contribution is mainly empirical and infrastructural \evH.
+
+\section{Architecture (criterion 2)}
+\Q{Explain the role of DINOv2, SigLIP, Prismatic and Llama~2.}
+\A DINOv2 is a self-supervised ViT whose features carry fine spatial and geometric information; SigLIP is an image-text contrastive ViT whose features are aligned with language semantics. Prismatic is the VLM that concatenates their 256 patch features channel-wise (1024+1152 = 2176 dims), projects them with a 2-layer MLP into Llama~2's 4096-dimensional token space, and was trained on the ${\approx}1$M-sample LLaVA-1.5 mixture. Llama~2-7B is the decoder that reads visual and text tokens and now emits action tokens (App.~A).
+
+\Q{How is an action produced, step by step?}
+\A Image $\to$ 2$\times$256 patch features $\to$ concatenation $\to$ MLP $\to$ 256 visual tokens. These are prepended to the prompt ``What action should the robot take to \{task\}?''. Llama~2 then generates 7 tokens one after another ($\Delta x,\Delta y,\Delta z,\Delta$roll, $\Delta$pitch, $\Delta$yaw, gripper). Each token is mapped back to its bin centre, un-normalised with the target dataset's statistics and sent to the controller. Then a new image is taken and the process repeats.
+
+\Q{Why 256 bins and the 1st/99th percentiles? Isn't discretisation too coarse?}
+\A 256 bins follow RT-2. Percentiles instead of min/max prevent outliers from widening the bins. With the released Bridge statistics, one translation bin is ${\approx}0.2$--$0.3$\,mm per step \evC, and closed-loop re-querying corrects quantisation errors. So resolution is probably not the bottleneck \evH; the problems are the per-step, unchunked, slow prediction. Fine point: the code uses 256 bin \emph{edges}, i.e.\ 255 intervals \evC.
+
+\Q{Why reuse the least-used Llama tokens instead of adding new ones?}
+\A The Llama tokenizer reserves only 100 special tokens, fewer than 256, so the authors overwrite the last 256 vocabulary entries, as RT-2 did \evD. It keeps the architecture and output layer unchanged.
+
+\Q{Is the policy closed-loop? Does it have memory?}
+\A Closed-loop yes: it is re-queried at every control step with a new image. Memory no: the input is only the current image and the instruction, with no previous frames and no proprioception. It is Markovian in the image, hence partially observable (App.~A, E).
+
+\section{Training (criterion 3)}
+\Q{What is the loss function? Is there reinforcement learning?}
+\A No RL. It is behaviour cloning: cross-entropy (next-token prediction) on the 7 expert action tokens only, $\mathcal{L}=-\sum_{j}\log p_\theta(c_j\mid I,l,c_{<j})$, with teacher forcing. Image and prompt tokens are not part of the loss.
+
+\Q{How was the dataset built?}
+\A From Open X-Embodiment (${>}70$ datasets, ${>}2$M trajectories): keep single-arm end-effector datasets with a third-person camera, then use Octo's mixture weights, which up-weight diverse datasets. DROID was tried at 10\,\% and removed for the last third because its token accuracy stayed low. All-zero first actions of Bridge were removed to stop the policy from freezing \evD. Result: 970k trajectories.
+
+\Q{Which design decisions were experimentally justified?}
+\A Strong evidence: training on the OpenX mixture (+30.7\pp\ over Bridge-only) and fine-tuning rather than freezing the vision encoder (80.0 vs.\ 46.7\,\%). Weak or qualitative evidence: the fused encoder (+5\pp, within noise), 224 vs.\ 384\,px (``no difference''), 27 epochs and the learning rate (App.~B, Table~IV).
+
+\Q{Why 27 epochs when LLMs train for 1--2?}
+\A Real-robot success kept improving until training action-token accuracy exceeded 95\,\% \evD. Our reading \evH: precise action imitation needs near-memorisation of the action distribution, unlike open-ended text generation.
+
+\section{Results and comparison (criterion 4)}
+\Q{Where does ``+16.5\,\%'' come from?}
+\A From pooling all 230 rollouts on both robots: OpenVLA $171/230=74.3\,\%$, RT-2-X $133/230=57.8\,\%$ \evC. It is dominated by WidowX (+20\pp); on the Google robot the two overlap within error (85.0 vs.\ 78.3). An unweighted mean over the two robots gives +13.3\pp.
+
+\Q{Where is RT-2-X better, and why?}
+\A On semantic generalisation (38.8 vs.\ 36.3\,\%), i.e.\ unseen objects and Internet concepts. RT-2-X is co-fine-tuned with Internet vision-language data and is 8$\times$ larger, so it retains more web knowledge; OpenVLA is fine-tuned on robot data only \evD.
+
+\Q{How does OpenVLA compare with Diffusion Policy and Octo?}
+\A Fine-tuned on 7 Franka tasks with 10--150 demonstrations: 63.8\,\% vs.\ 43.4 (DP) and 41.5 (Octo). DP is better on narrow single-instruction tasks (e.g.\ ``pour corn'': 93.3 vs.\ 53.3\,\%) and moves more smoothly; OpenVLA wins on multi-object, language-conditioned tasks, and is the only method ${\ge}50\,\%$ on every task \evD.
+
+\Q{What do the LIBERO results show?}
+\A With LoRA fine-tuning, OpenVLA gets 76.5\,\% vs.\ 75.1 (Octo) and 72.4 (DP): a small margin, but the statistically strongest number (1{,}500 trials each). All methods are weak on LIBERO-Long (${\approx}50$\,\%). The authors invoke the sim-to-real domain gap \evD. We add that OFT reaches 86.5\,\% on Long with the same backbone once chunking is used, so the action interface is the larger limitation \evH.
+
+\Q{Are the comparisons statistically solid?}
+\A Aggregates are, single tasks are not. With 10 trials, the SE of one task's rate is up to 16\pp\ \evC. Partial credit is used, and the Fig.~5 average weights the DROID task twice (our reconstruction). Rankings do not change if recomputed per rollout (App.~C).
+
+\section{Efficiency: LoRA and quantisation}
+\Q{How does LoRA work and why does it match full fine-tuning?}
+\A Each linear weight becomes $W_0+\frac{\alpha}{r}BA$ with rank $r$; only $A,B$ are trained (97.6M parameters, 1.4\,\%, for $r{=}32$ on all linear layers). Success is 68.2 vs.\ 69.7\,\%, which is not distinguishable with 33 rollouts. Training memory falls from 163 to 60\,GB, and compute from 8 GPUs to 1 (8$\times$) \evD. Caveat: tested on a simplified SigLIP-only variant.
+
+\Q{Why is int8 worse than int4?}\label{q:int8}
+\A Not because of accuracy: offline token accuracy is the same. Int8 inference is slower (1.2\,Hz on the A5000) than the 5\,Hz used to collect the data, so the closed-loop dynamics change. Under blocking control int8 reaches 74.4\,\%, comparable to the others \evD. Quantisation saves memory but does not speed inference up: even int4 is not faster than bf16 in Fig.~6 \evC.
+
+\Q{Why does latency matter if the model predicts the same action?}
+\A Because the action is a relative displacement learnt at a fixed period. If the next command arrives late, the robot moves in pauses and jerks and acts on stale images. Inference latency is part of the plant dynamics (App.~D, Eq.~(6)).
+
+\section{Critical analysis (criterion 5)}
+\Q{Does the RT-2-X comparison prove that OpenVLA's architecture is better?}
+\A No. It compares whole systems that differ in data (970k vs.\ 350k), Bridge preprocessing (RT-2-X needed a ``second-most-likely action'' workaround), Internet co-training, size and encoder. Only the A/B task protocol is controlled. It is a fair system comparison, not an architecture ablation (App.~E, Table~X).
+
+\Q{What is the relative contribution of robot data vs.\ visual fusion?}
+\A In the 8-task ablation: robot-data diversity $+30.7$\pp\ (paired $t{=}3.3$, $p{\approx}0.01$, 7/8 tasks improve), DINOv2 fusion $+5.0$\pp\ ($t{=}1.0$, $p{\approx}0.35$, mixed signs) \evC. Data is demonstrated to matter; fusion is not demonstrated (not disproven either), and it was tested only in the Bridge-only regime.
+
+\Q{List the main limitations in one breath.}
+\A Single third-person image; no history; no proprioception; 7 sequential decoding passes (${\approx}6$\,Hz); no action chunking; per-step discretised actions; weak on dexterous and bimanual tasks; brittle to viewpoint and initial-state shifts (LIBERO-Plus: 76.5$\to$1.1\,\%); success ${<}90\,\%$; 7--15\,GB GPU; no safety guarantees (App.~E, Table~XI).
+
+\Q{Would you deploy OpenVLA in a factory?}
+\A Not as a safety function. At most it could be a task-level command generator behind a certified controller that enforces speed/separation, force and workspace limits (ISO~10218, ISO/TS~15066), with runtime monitoring, bounded latency, and validation on the real cell. Reliability below 90\,\% is far from production requirements \evH.
+
+\section{Subsequent research and applications (criterion 6)}
+\Q{What did OpenVLA-OFT change and what does it prove?}
+\A Same OpenVLA backbone, new fine-tuning recipe: parallel decoding (bidirectional attention, one pass), action chunks ($K{=}8$/25), a continuous L1 head, optional wrist camera and proprioception, and FiLM language conditioning on ALOHA. LIBERO goes from 76.5 to 95.3\,\% (97.1\,\% with extra inputs), throughput is 26$\times$ higher (4.2$\to$109.7\,Hz), and it runs 25\,Hz bimanual control, beating $\pi_0$ and RDT-1B. It shows that the \emph{action interface} was OpenVLA's bottleneck \evD/\evH.
+
+\Q{How do later works address the missing temporal memory?}
+\A TraceVLA overlays point-track trajectories on the image (+10\,\% SimplerEnv, $3.5\times$ real WidowX). Interestingly, feeding 6 raw past frames to OpenVLA \emph{reduced} success by 6\,\% \evD. ECoT adds an explicit reasoning chain (plan, sub-task, boxes, gripper position): +28\pp, but with ${\approx}350$ tokens per step instead of 7.
+
+\Q{Can RL improve OpenVLA?}
+\A Yes: PA-RL fine-tunes OpenVLA online with a Cal-QL critic from 40 to 70\,\% in 40 minutes on a real robot (preprint). VLA-RL uses PPO with a learned process reward, 76.5$\to$81.0\,\% on LIBERO (preprint). RL4VLA (NeurIPS 2025) shows that PPO improves semantic and execution generalisation over SFT \evD.
+
+\Q{Is there an industrial application?}
+\A Kr\"uger, Salem \& Reischl (Neural Processing Letters, 2026, peer-reviewed) fine-tune an open, manipulation-pretrained VLA for robotic feature-following inspection, introduce trajectory-based and action-level metrics, and report performance competitive with a human operator on a simplified 2D task. \emph{Caution:} we verified only the abstract and metadata; check the full text for the exact model and demonstration count before citing details.
+
+\section{Trick questions}
+\Q{Is OpenVLA really ``7B''?}
+\A The paper says 7B; OFT reports 7.5B including the ${\approx}600$M-parameter vision encoders. The fine-tuning table lists 7{,}188M trainable parameters for the simplified SigLIP-only variant.
+
+\Q{Is the ``zero-shot'' multi-robot control really zero-shot?}
+\A It is zero-shot with respect to \emph{tasks and conditions}, not embodiment. WidowX (Bridge) and the Google robot (Fractal) are among the largest pretraining datasets (${\approx}26\,\%$ of the mixture). New robots (Franka, ALOHA) require fine-tuning.
+
+\Q{The paper says LoRA works on consumer GPUs. True?}
+\A Inference: yes, int4 needs 7\,GB. Training: LoRA at batch 16 used 59.7\,GB, which does not fit on a 24\,GB consumer card without further tricks (quantised base, smaller batch) \evC.
+
+\Q{Why did 8-bit quantisation, a ``less aggressive'' compression, perform worse than 4-bit?}
+\A Speed, not precision (see Q\ref{q:int8}): an elegant example of latency affecting a learned controller.
+
+\Q{What would you test next?}
+\A (1)~The DINOv2 ablation at full data scale; (2)~retraining RT-2-style and OpenVLA-style models on identical data to isolate architecture; (3)~blocking vs.\ non-blocking control across all baselines; (4)~robustness to camera pose and initial state on real robots; (5)~contact-rich industrial tasks with force feedback \evH.
+
+\vspace{4pt}
+{\small\printbibliography[title={References}]}
+\end{document}

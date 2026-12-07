@@ -1,0 +1,79 @@
+% ---------------------------------------------------------------------
+% Shared preamble (used by main.tex and OpenVLA_Presentation_QA.tex)
+% ---------------------------------------------------------------------
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{newtxtext,newtxmath}      % Times-compatible text and math
+\usepackage{amsmath,bm}
+\usepackage{graphicx}
+\usepackage{booktabs,array,tabularx,multirow,makecell}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\sisetup{detect-all, group-minimum-digits=4}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,calc,backgrounds,shapes.misc}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\usepackage{microtype}
+\usepackage[style=ieee,backend=biber,sorting=none,defernumbers=true,
+            maxnames=3,minnames=1,maxcitenames=2,doi=true,url=false,
+            eprint=true,isbn=false,dashed=false]{biblatex}
+\addbibresource{references.bib}
+\usepackage[hidelinks,bookmarksnumbered]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\crefname{section}{Appendix}{Appendices}
+\crefname{subsection}{Appendix}{Appendices}
+\crefname{figure}{Fig.}{Figs.}
+\crefname{table}{Table}{Tables}
+\crefname{equation}{Eq.}{Eqs.}
+\creflabelformat{equation}{(#2#1#3)}
+
+% --- A4 page balance: IEEEtran's a4paper keeps the US-letter text block (56 lines,
+%     44 mm bottom margin). Extend to 61 lines (~22 mm bottom margin, 17 mm top).
+\makeatletter\@ifclassloaded{IEEEtran}{\setlength{\textheight}{732pt}}{}\makeatother
+
+% --- colours shared with the matplotlib plots (validated palette) ------
+\definecolor{cBlue}{HTML}{257DE0}
+\definecolor{cOrange}{HTML}{F47230}
+\definecolor{cAqua}{HTML}{00B894}
+\definecolor{cGrey}{HTML}{9A9A9A}
+\definecolor{cInk}{HTML}{191919}
+\definecolor{cNote}{HTML}{F3F6FA}
+
+% --- notation ------------------------------------------------------------
+\newcommand{\pp}{\,pp}                     % percentage points
+\newcommand{\Ours}[1]{\textsuperscript{\textdagger}#1}  % unused helper
+\newcommand{\appref}[2]{\ifdefined\SUMMARYONLY App.~#2\else\hyperref[#1]{App.~#2}\fi}
+% Evidence labels used throughout the critical analysis
+\newcommand{\evD}{\textsc{[d]}}  % demonstrated in the cited source
+\newcommand{\evC}{\textsc{[c]}}  % our calculation from published numbers
+\newcommand{\evH}{\textsc{[h]}}  % hypothesis / engineering interpretation
+
+% --- page-1 reference category (filled automatically by citations) -----
+\DeclareBibliographyCategory{mainpage}
+\newif\ifmainpage
+\AtEveryCitekey{\ifmainpage
+  \begingroup\edef\x{\endgroup\noexpand\addtocategory{mainpage}{\thefield{entrykey}}}\x\fi}
+
+% compact page-1 reference list: drop secondary fields only there
+\newif\ifcompactbib
+\AtEveryBibitem{\ifcompactbib\clearfield{note}\clearfield{series}\clearfield{volume}%
+  \clearfield{number}\clearfield{pages}\clearlist{publisher}\clearfield{doi}%
+  \iffieldundef{booktitle}{\iffieldundef{journaltitle}{}{\clearfield{eprint}}}{\clearfield{eprint}}\fi}
+
+% tighter section headings for the one-page summary only
+\makeatletter
+\newcommand{\compactsections}{%
+  \def\section{\@startsection{section}{1}{\z@}{0.9ex plus 0.3ex minus 0.2ex}%
+    {0.35ex plus 0.1ex}{\normalfont\normalsize\centering\scshape}}}
+\makeatother
+
+% --- compact float spacing -------------------------------------------------
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{0pt}
+
+% --- boxed "key take-away" paragraphs in the appendices -------------------
+\newcommand{\takeaway}[1]{\par\smallskip\noindent\colorbox{cNote}{\parbox{\dimexpr\linewidth-2\fboxsep\relax}{\small\textbf{Take-away.} #1}}\par\smallskip}

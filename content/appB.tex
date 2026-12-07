@@ -1,0 +1,76 @@
+% =====================================================================
+\section{Training Methodology}\label{app:train}
+% =====================================================================
+\subsection{Imitation learning formulation}
+Let $\mathcal{D}=\{(I_t,l,a_t)\}$ be (image, instruction, action) triples from expert teleoperated demonstrations. OpenVLA performs \emph{behaviour cloning} (BC): it maximises the likelihood of the expert's tokenised action, which with \cref{eq:ar} is a cross-entropy on the 7 action tokens only,
+\begin{equation}
+\mathcal{L}(\theta)=-\,\mathbb{E}_{(I,l,a)\sim\mathcal{D}_w}\sum_{j=1}^{7}\log p_\theta\big(c_j(a)\mid I,l,c_{<j}(a)\big),\label{eq:loss}
+\end{equation}
+where $\mathcal{D}_w$ denotes sampling with the dataset mixture weights. Prompt and image tokens are inputs, not targets. Training uses teacher forcing: the ground-truth previous tokens are given to the model~\evD~\cite{kim2024openvla}. Three properties of this objective matter for the critique \evH:
+\begin{itemize}
+\item \textbf{No reward and no notion of task success}: the model imitates; it cannot exceed the demonstrator and cannot learn from failures. This is exactly what RL post-training later adds (\cref{app:future}).
+\item \textbf{Covariate shift}: errors take the robot into states absent from the demonstrations, where predictions are unreliable (the classic compounding-error argument of BC). Diversity of the pretraining data is the only protection OpenVLA has.
+\item \textbf{Discrete classification loss}: neighbouring bins are treated as equally wrong as distant ones. The loss carries no metric information about actions; it is learnt from data. OFT later replaces it with an L1 regression on continuous actions~\cite{kim2025oft}.
+\end{itemize}
+Token accuracy, the fraction of exactly predicted bins, is the training metric the authors monitor. They report that real-robot success kept increasing until training token accuracy exceeded 95\,\%, hence 27 epochs~\evD. This is unusual for LLM/VLM training (1--2 epochs) and suggests that action prediction needs near-memorisation of the training distribution \evH.
+
+\subsection{Large-scale robot pretraining: data curation}
+OpenX~\cite{oxe2024} pooled ${>}70$ datasets and ${>}2$M trajectories. OpenVLA curates it in two steps~\evD~\cite{kim2024openvla}:
+\begin{enumerate}
+\item \textbf{Coherent input/output spaces}: keep only manipulation datasets with at least one third-person camera and single-arm end-effector control. This removes bimanual, wrist-only and joint-space data.
+\item \textbf{Balanced mixture}: reuse Octo's weights~\cite{octo2024}, which down-weight or remove low-diversity datasets and up-weight diverse ones (\cref{fig:mixture}).
+\end{enumerate}
+In addition, DROID~\cite{khazatsky2024droid} was added at 10\,\%. Its action-token accuracy stayed low, so it was removed for the final third of training and its weight redistributed. Bridge transitions with all-zero (no-op) actions, present at the first step of every demonstration, were filtered out because they made the policy freeze~\evD.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\linewidth]{figures/plot_mixture.pdf}
+\caption{Sampling weights of the OpenVLA training mixture. Data: \cite{kim2024openvla}, Table~3 (27 datasets; the 14 smallest are summed). *DROID was removed for the last third of training. Our check \evC: the published weights sum to ${\approx}94.8\,\%$, not 100\,\%, presumably due to rounding or renormalisation not described in the paper.}\label{fig:mixture}
+\end{figure}
+
+\textbf{Interpretation} \evH. Three datasets (Bridge, Fractal/RT-1, Kuka) make up ${\approx}39\,\%$ of the samples. Both evaluation platforms of \cref{app:results}, WidowX (Bridge) and the Google robot (Fractal), are therefore heavily represented. The ``zero-shot'' multi-robot results are \emph{in-embodiment} generalisation, not transfer to an unseen robot. Transfer to unseen robots (Franka) is only tested \emph{with} fine-tuning.
+
+\subsection{Hyperparameters and compute}
+Table~\ref{tab:hparams} lists the final configuration \evD. Three choices are unusual for VLM fine-tuning: the vision encoder is \emph{not} frozen, the learning rate is constant with no warm-up, and training runs for 27 epochs, far beyond the 1--2 typical of LLM/VLM training, until action-token accuracy exceeds 95\,\%. The run used 64 A100 GPUs for 14 days (21{,}500 A100-hours); for comparison, pretraining Llama~2-7B alone took 184{,}320 A100-hours~\cite{touvron2023llama2}, so the robot stage costs ${\approx}12\,\%$ of the language backbone it inherits \evC: expensive for a lab, cheap relative to the foundation models it reuses.
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Final OpenVLA training configuration. Source: \cite{kim2024openvla}, Secs.~3.2--3.5 and 4.}\label{tab:hparams}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.56\linewidth}@{}}
+\toprule
+Item & Value\\\midrule
+Initialisation & Prismatic-7B (DINOv2+SigLIP, Llama~2)\\
+Trainable parameters & all (vision encoder \emph{not} frozen)\\
+Training data & 970k trajectories, 27 epochs\\
+Image resolution & $224\times224$ px\\
+Batch size / learning rate & 2048 / $2\times10^{-5}$ constant, no warm-up\\
+Hardware / duration & 64 A100 GPUs / 14 days (21{,}500 A100-h)\\
+Software & PyTorch, AMP, FlashAttention, FSDP\\
+Stopping signal & action-token accuracy ${>}95\,\%$\\
+Inference (bf16) & 15\,GB GPU memory, ${\approx}6$\,Hz on RTX\,4090\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Architectural design decisions and their justification}
+The design choices were made in smaller BridgeData~V2 experiments before the final run. \Cref{tab:decisions} lists each decision with the strength of its published evidence. This is our own assessment, and it is central to the critical discussion.
+
+\begin{table*}[!t]
+\centering\small
+\caption{Design decisions and the evidence that supports them. Results from~\cite{kim2024openvla}; ``strength'' is our assessment.}\label{tab:decisions}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.15\textwidth}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.19\textwidth}@{}}
+\toprule
+Decision & Alternative(s) tested & Reported evidence & Strength (ours)\\\midrule
+Prismatic backbone & IDEFICS-1, LLaVA & LLaVA ${+}35$\pp\ over IDEFICS-1 on 5 language-grounding tasks; Prismatic ${\approx}{+}10$\pp\ over LLaVA on single- and multi-object tasks & Moderate: Bridge only, no trial counts or SE\\
+Fused DINOv2+SigLIP & SigLIP only & Table~9: $45.6\pm5.6$ vs.\ $40.6\pm5.5$\,\% (8 tasks, Bridge-only training) & Weak: within ${\approx}1$\,SE (\cref{app:crit})\\
+224\,px input & 384\,px & ``no performance difference'', $3\times$ training cost & Weak: no numbers given\\
+Fine-tune vision encoder & frozen encoder & Table~10: 80.0 vs.\ 46.7\,\% where both were run; frozen runs ``unstable''; confirmed in fine-tuning (Table~1: frozen vision 47.0 vs.\ full 69.7\,\%) & Strong: two independent settings\\
+27 epochs & 1--2 epochs (VLM practice) & success increases until token accuracy ${>}95\,\%$ & Qualitative only\\
+LR $2\times10^{-5}$, no warm-up & sweep over orders of magnitude & best result; warm-up ``no benefit'' & Qualitative only\\
+OpenX mixture & Bridge only & Table~9: $76.3\pm4.8$ vs.\ $45.6\pm5.6$\,\%; Fig.~5: OpenVLA 63.8 vs.\ scratch 35.2\,\% & Strong: two settings, large effect\\
+Remove DROID late & keep DROID & low token accuracy on DROID & Qualitative, no ablation\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\takeaway{The training recipe is plain behaviour cloning made to work at scale through data engineering: filtering, mixture weighting, no-op removal and many epochs. The best-supported design decisions are \emph{diverse robot data} and a \emph{trainable vision encoder}. The fused encoder, the resolution choice and the hyperparameters rest on weaker or purely qualitative evidence.}

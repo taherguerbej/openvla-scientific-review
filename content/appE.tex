@@ -1,0 +1,107 @@
+% =====================================================================
+\section{Ablation Studies and Critical Analysis}\label{app:crit}
+% =====================================================================
+\subsection{What the ablations actually show}
+The paper's Appendix~D contains the only controlled experiments that separate model components. It compares, on the same 8 WidowX tasks, the full OpenVLA, OpenVLA-Bridge (same architecture, Bridge data only) and OpenVLA-Bridge-SigLIP (Bridge only, without DINOv2)~\evD.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.9\textwidth]{figures/plot_ablation.pdf}
+\caption{Contribution of robot-data diversity vs.\ visual fusion, plotted from \cite{kim2024openvla}, Table~9. (a)~Means $\pm$ SE as reported. (b)~Per-task paired differences in successes (out of 10) computed by us \evC: adding OpenX data helps on 7 of 8 tasks (only the language-grounding task is $-0.5$), whereas adding DINOv2 changes $\le3$ successes per task with mixed signs.}\label{fig:ablation}
+\end{figure*}
+
+\begin{table}[!t]
+\centering\small
+\setlength{\tabcolsep}{3.5pt}
+\caption{Our statistical reading \evC\ of the Table~9 ablation (8 tasks; paired over tasks). Indicative only: tasks are not a random sample, and partial credit makes outcomes non-binary. The exact OpenX effect is $76.25-45.625=30.6$\pp; the text quotes $+30.7$\pp, the difference of the rounded values in~\cite{kim2024openvla}.}\label{tab:abl-stats}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+ & + DINOv2 & + OpenX data\\\midrule
+Mean effect & $+5.0$\pp & $+30.6$\pp\\
+Paired SE over tasks & 5.0\pp & 9.3\pp\\
+Paired $t$ (df${}=7$), two-sided $p$ & 1.0, 0.35 & 3.3, 0.013\\
+Tasks improved / worse / equal & 3 / 2 / 3 & 7 / 1 / 0\\
+Unpaired $z$ from reported SEs & 0.64 & 4.16\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Scientific significance.} The data effect is large, consistent across tasks and statistically clear. It is also replicated in the fine-tuning regime (63.8 vs.\ 35.2\,\%, \cref{app:results}) and later in OFT on LIBERO (removing OpenVLA pretraining costs 5.2\pp~\cite{kim2025oft}). The DINOv2 effect is \emph{not} distinguishable from zero with this sample: the authors themselves describe it as helping ``in only some cases''~\evD. We conclude \evC: \emph{the experiments demonstrate that diverse robot pretraining matters; they do not demonstrate that the fused visual encoder matters} (absence of evidence, not evidence of absence). Two further caveats apply \evH. The DINOv2 ablation is done only in the \emph{Bridge-only} regime, so its effect at full scale is unknown. And the backbone comparison that favoured Prismatic over LLaVA (${\approx}{+}10$\pp) confounds fusion with Prismatic's other training differences.
+
+\textbf{Vision-encoder fine-tuning} is the second well-supported component \evD: 80.0 vs.\ 46.7\,\% (frozen) in Table~10, and 69.7 vs.\ 47.0\,\% in the fine-tuning study. This contradicts the VLM practice of freezing the encoder~\cite{karamcheti2024prismatic}. It is consistent with the authors' hypothesis \evH\ that Internet features lack the fine spatial detail needed for control.
+
+\subsection{Does the RT-2-X comparison isolate architecture?}
+No. \Cref{tab:confounds} lists the differences between the two systems. Several of them, not only the architecture, can explain the gap.
+
+\begin{table*}[!t]
+\centering\small
+\caption{Confounds in the OpenVLA vs.\ RT-2-X comparison. Facts from~\cite{kim2024openvla} (Sec.~5.1, App.~C) and~\cite{oxe2024}; last column is our assessment.}\label{tab:confounds}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.15\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.35\textwidth}@{}}
+\toprule
+Factor & OpenVLA & RT-2-X & Likely direction of effect \evH\\\midrule
+Parameters & 7B & 55B & favours RT-2-X; OpenVLA wins nevertheless\\
+Robot data & 970k trajectories, curated mixture & ${\approx}350$k trajectories & favours OpenVLA (data ablation: ${+}30$\pp\ scale effect)\\
+Internet data & robot data only during VLA training & co-fine-tuned with web data & favours RT-2-X on semantic tasks (observed: 38.8 vs.\ 36.3\,\%)\\
+Bridge preprocessing & first-step no-op actions removed & not removed; policy freezes & favours OpenVLA on WidowX only (where the gap is largest)\\
+Querying & greedy (most likely action) & 2nd-most-likely action at every step & workaround the authors call ``suboptimal''; dynamic querying was worse\\
+Vision encoder & DINOv2+SigLIP, fine-tuned & PaLI-X 55B VLM backbone~\cite{brohan2023rt2} & weakly favours OpenVLA (fusion effect $+5\pm5$\pp)\\
+Access & weights, local inference & closed API & latency/interaction effects not controlled\\
+Evaluation & \multicolumn{2}{l}{same tasks, same initial states (A/B)} & controls task difficulty, not the above\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+The comparison is a fair \emph{system-level} comparison: two complete pipelines evaluated under identical conditions. It is not an ablation of architecture. The authors themselves attribute the difference to a ``combination'' of data size, data cleaning and the fused encoder~\evD. The proprietary model cannot be retrained, so the confound cannot be resolved with the available data \evH.
+
+\subsection{Fairness of the fine-tuning baselines}
+\textbf{Diffusion Policy} has proprioception, a 2-step history, action chunking and \emph{absolute} Cartesian targets; \textbf{DP (matched)} removes these to match OpenVLA's interface~\evD. The comparison with the matched variant isolates the \emph{learning approach}. The full variant shows the value of the richer interface, which OpenVLA lacks (+6.3\pp\ for DP). \textbf{Octo} is fine-tuned with its own recipe. \textbf{OpenVLA (scratch)} is the only clean ablation of pretraining. RT-2-X is absent because it cannot be fine-tuned through its API. Hyperparameter tuning effort per baseline is not reported \evH.
+
+\subsection{Statistical power and evaluation design}
+With $n$ binary trials, the standard error of a success rate is $\sqrt{p(1-p)/n}$; at $p{=}0.5$, $n{=}10$ gives 16\pp\ and $n{=}5$ gives 22\pp \evC. Single-task comparisons in the real-robot experiments are therefore not interpretable on their own; only aggregates over many tasks carry information. Partial credit (0.5) further makes rates depend on rubric choices. The LIBERO results (1{,}500 trials per number, SE ${\le}1.3$\pp) are the statistically strongest in the paper, and there the gain over Octo is small (1.4\pp). Rollouts are not blinded and are run by the authors, as is standard in robot learning but worth noting \evH.
+
+\subsection{Limitations: evidence, consequence and remedies}
+\Cref{tab:limits} consolidates the limitations requested by the evaluation grid. It separates what is demonstrated from what is inferred.
+
+\begin{table*}[!t]
+\centering\footnotesize
+\caption{Limitations of OpenVLA. Evidence tags: \evD\ demonstrated in~\cite{kim2024openvla} or the cited work; \evC\ our calculation; \evH\ hypothesis / engineering interpretation.}\label{tab:limits}
+\renewcommand{\arraystretch}{1.03}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.21\textwidth}@{}}
+\toprule
+Limitation & Evidence & Consequence & Later remedy\\\midrule
+Single image & \evD\ stated limitation; DP (full, with history+proprio) beats DP (matched) by 6.3\pp; OFT gains with wrist camera (95.3$\to$97.1\,\%) & occlusions, depth ambiguity, no wrist view & multi-view inputs (OFT~\cite{kim2025oft}); active viewpoint selection~\cite{geng2026activealign}\\
+No temporal memory & \evH\ Markov in $I_t$; \evD\ naive 6-frame history \emph{hurts} ($-6$\,\%) while visual traces help~\cite{zheng2025tracevla} & cannot detect stalls or repeated failures; ambiguous phases in long tasks & TraceVLA; ECoT reasoning state~\cite{zawalski2024ecot}\\
+No proprioception & \evD\ stated limitation; \evH\ no gripper/force state & grasp success is inferred from pixels only & OFT optional proprio input\\
+Autoregressive decoding & \evD\ 7 passes, 4.2\,Hz on A100~\cite{kim2025oft}, ${\approx}6$\,Hz on RTX\,4090 & latency $>$ control period; jerky motion & parallel decoding~\cite{kim2025oft}\\
+Action discretisation & \evC\ bins 0.2--0.3\,mm (Bridge); \evD\ per-step binning fails for high-frequency data~\cite{pertsch2025fast} & coarse for high-rate, dexterous data; classification loss ignores metric & continuous L1 head~\cite{kim2025oft}; FAST tokens~\cite{pertsch2025fast}\\
+No action chunking & \evD\ authors suggest it for dexterity; OFT LIBERO-Long 53.7$\to$86.5\,\% with chunking & no temporal consistency; per-step re-planning & chunking $K{=}8$--25~\cite{kim2025oft}\\
+Inference frequency & \evD\ int8 at 1.2\,Hz loses 13\pp; ALOHA needs 25--50\,Hz & dynamics mismatch with data (\cref{eq:latency}) & OFT 26--43$\times$ throughput; async control~\cite{osa2026async}\\
+Precise / dexterous manipulation & \evD\ DP smoother on narrow tasks; no bimanual or contact-rich tests & insertion, assembly, deformables untested & OFT+ on ALOHA (folding, scooping)\\
+Generalisation & \evD\ semantic generalisation below RT-2-X; \evD\ camera shift 76.5$\to$1.1\,\% on LIBERO~\cite{fei2025liberoplus} & brittle to viewpoint, initial state and lighting & data augmentation, RL fine-tuning~\cite{liu2025rl4vla}\\
+Reliability & \evD\ typically ${<}90\,\%$ success; no failure detection & unacceptable cycle failure rate for production & RL post-training~\cite{mark2024parl,lu2025vlarl}\\
+Computation & \evD\ 15\,GB bf16, 7\,GB int4; pretraining 21.5k A100-h & edge deployment is hard; energy cost & smaller backbones (TinyVLA-type); layer dropping~\cite{sun2026dtr}\\
+Safety \& industrial deployment & \evH\ no constraints, no uncertainty estimate; \evD\ adversarial patches can drive success to 0~\cite{wang2025adversarial} & cannot be a safety function & certified safety layer, monitoring (see below)\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.96\textwidth]{figures/plot_liberoplus.pdf}
+\caption{Robustness of LIBERO-fine-tuned policies to single perturbations, plotted from LIBERO-Plus~\cite{fei2025liberoplus} (preprint), main robustness table. OpenVLA collapses under camera-viewpoint (1.1\,\%), robot-initial-state (4.1\,\%) and lighting (4.4\,\%) changes. OpenVLA-OFT keeps the same backbone but adds multi-view/proprioceptive inputs and chunked continuous actions, and is markedly more robust. The authors also report that models often ignore the language instruction.}\label{fig:liberoplus}
+\end{figure*}
+
+\subsection{Robustness and reliability beyond the paper}
+Independent studies published after OpenVLA support the reliability critique. LIBERO-Plus~\cite{fei2025liberoplus} perturbs seven factors and finds extreme sensitivity to camera viewpoint and initial robot state (\cref{fig:liberoplus}). Adversarial-patch attacks on OpenVLA variants reduce success on LIBERO tasks by up to 100\,\% and are also demonstrated with a physical patch on a real robot~\cite{wang2025adversarial} (ICCV 2025). These results concern LIBERO fine-tuned checkpoints and simulated perturbations, and do not test the real-robot generalisation claims directly \evH. They do show that average success rates on in-distribution benchmarks overstate deployability.
+
+\subsection{Industrial deployment and safety (engineering interpretation)}
+The following is our engineering assessment \evH, not a claim of the paper:
+\begin{itemize}
+\item \textbf{Role separation.} A VLA should act as a \emph{task-level command generator}. Safety functions (speed and separation monitoring, force/power limiting, workspace and joint limits, emergency stop) must remain in a certified, deterministic controller, in line with the robot-safety standards ISO~10218-1/-2 and ISO/TS~15066 for collaborative operation.
+\item \textbf{Verification.} A 7B network has no formal guarantees, cannot be exhaustively tested, and its failure modes (freezing, wrong object, latency spikes) are input-dependent. Acceptance would require statistical validation over the operating envelope, runtime monitoring (out-of-distribution or uncertainty detection) and fallback behaviours.
+\item \textbf{Timing determinism.} Inference latency must be bounded and matched to the training control rate (\cref{app:eff}); GPU scheduling and remote inference add jitter.
+\item \textbf{Data and maintenance.} Each new cell needs demonstrations (10--150 in the paper) and fine-tuning compute. Normalisation statistics must match the deployment set-up.
+\item \textbf{Regulation.} In the EU, machine-learning components that perform safety functions fall under the new Machinery Regulation (EU) 2023/1230 and the AI Act's high-risk regime. This is a further reason to keep the VLA outside the safety chain.
+\end{itemize}
+
+\takeaway{OpenVLA's evidence robustly supports three claims: diverse robot data helps a lot, a trainable vision encoder is needed, and the model fine-tunes well. Its architectural claims (fused encoder, superiority over RT-2-X as a model) are not isolated. Its main structural limits (single frame, slow token-by-token actions) are now demonstrated by later work, which removed them and obtained large gains.}
